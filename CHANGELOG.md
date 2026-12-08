@@ -2,6 +2,14 @@
 
 Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
 
+## UNRELEASED
+
+- `cloudexpect vms -c expect.toml`: machines as agreed, read-only. `[vms.NAME]` gives the site, `count`,
+  `type`, `image` (`id`, the newest AMI matching a `name`, or an `ssm` parameter), `min_azs`,
+  `min_healthy`, `imdsv2` and `select` tags. A machine from another image is FAIL (what a rolling update
+  hasn't replaced yet); fewer AZs than `min_azs` is FAIL; machines still starting are TODO.
+- `leftovers` no longer lists the machines `[vms.*]` describes.
+
 ## 1.20261209.1013132
 
 - Guard rails in `[target]`:

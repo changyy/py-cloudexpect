@@ -77,6 +77,41 @@ SCHEMA: dict = {
                 },
             },
         },
+        "vms": {
+            "type": "object",
+            "description": ("groups of machines, checked by `cloudexpect vms` (not built by apply); the key is the "
+                            "group name. Found by the agreement's tags + `select`, inside the site's VPC"),
+            "additionalProperties": {
+                "type": "object", "additionalProperties": False, "required": ["site", "count"],
+                "properties": {
+                    "site": {"type": "string", "description": "a site of [network.sites]"},
+                    "count": {"type": "integer", "minimum": 0, "description": "running machines expected"},
+                    "type": {"type": "string", "examples": ["t4g.small"], "description": "instance type"},
+                    "image": {
+                        "description": ("the image every machine must run; a machine from another (older) image is "
+                                        "FAIL. With `name`, the newest matching AMI is expected"),
+                        "oneOf": [
+                            {"type": "string", "description": "AMI id"},
+                            {"type": "object", "additionalProperties": False, "properties": {
+                                "id": {"type": "string", "description": "ami-..."},
+                                "name": {"type": "string", "description": "AMI name pattern, e.g. web-*"},
+                                "owner": {"type": "string", "default": "self",
+                                          "description": "with name: self, amazon, or an account id"},
+                                "ssm": {"type": "string",
+                                        "description": "SSM parameter holding the AMI id, e.g. /aws/service/..."},
+                            }},
+                        ],
+                    },
+                    "min_azs": {"type": "integer", "minimum": 0, "default": 1,
+                                "description": "spread over at least this many AZs (2+ for zero-downtime updates)"},
+                    "min_healthy": {"type": "integer", "minimum": 0,
+                                    "description": "default count: running machines with both status checks ok"},
+                    "imdsv2": {"type": "boolean", "default": True, "description": "metadata tokens required"},
+                    "select": {"type": "object", "additionalProperties": {"type": "string"},
+                               "description": "tags picking these machines out (default: Role = <group name>)"},
+                },
+            },
+        },
         "permissions": {
             "type": "object",
             "description": "per policy set: what it may and may not do (checked offline by `lint -c`)",

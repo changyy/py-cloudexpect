@@ -41,6 +41,7 @@ with a build identity and a person's yes.
 | 10 | Catches policies that drifted | `perms`: the policy deployed for an identity against your files, and may / may not on the deployed copy |
 | 11 | Finds leftovers | `leftovers`: what carries the agreement's tags but isn't described by it |
 | 12 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
+| 13 | Machines as agreed | `vms`: count, instance type, image (a machine from an older image is `FAIL`), IMDSv2, spread over AZs, EC2 status checks |
 
 ---
 
@@ -275,6 +276,39 @@ Anything carrying the agreement's tags that the agreement doesn't describe, per 
 
 It needs `tag:GetResources` (the Resource Groups Tagging API), which only sees resources that carry tags.
 
+### 8b. Machines (read-only)
+
+cloudexpect doesn't launch machines; it checks the ones your launch template, image pipeline or IaC
+started:
+
+```toml
+[vms.web]
+site = "a"                              # a site of [network.sites]: machines inside its VPC
+count = 2                               # running machines expected
+type = "t4g.small"
+image = { name = "web-*", owner = "self" }   # the newest match; or { id = "ami-..." }, { ssm = "/path" }
+min_azs = 2                             # zero-downtime updates need two AZs at least
+min_healthy = 1                         # default: count
+# imdsv2 = true (default)  select = { Role = "web" } (default: Role = <group name>)
+```
+
+```bash
+cloudexpect vms -c expect.toml --profile my-readonly
+```
+
+| Result | When |
+| --- | --- |
+| `TODO` | no machines yet; a machine still starting; no image matches the name yet |
+| `FAIL` | running count differs (stopped ones are named); another type; **another image**: after a new image, the machines a rolling update hasn't replaced yet; IMDSv1 allowed; fewer AZs than `min_azs`; fewer healthy than `min_healthy` |
+| `WARN` | two or more machines, all in one AZ, without `min_azs` |
+
+With `image = { name = ... }`, publishing a newer image makes the running machines `FAIL` until they're
+replaced. That's the point for golden images; pin `id` if you don't want it. `leftovers` doesn't list the
+machines `[vms.*]` describes.
+
+Needs `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, and `ec2:DescribeImages` (`name`) or
+`ssm:GetParameter` (`ssm`).
+
 ### 9. In CI (Jenkins, GitLab, GitHub)
 
 Every command that reports results takes `--junit FILE`: one test case per result. FAIL is a failure,
@@ -363,7 +397,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Next: gates for any deployment method (images, git, deb, Jenkins + ansible) and zero-downtime updates | |
 |------|-----|
 | `--junit` for CI (Jenkins, GitLab, GitHub) | ✅ |
-| `vms`: machines, image, AZ spread, `min_healthy` | ⬜ |
+| `vms`: machines, image, AZ spread, `min_healthy` | ✅ |
 | `http`: status, content, certificate days left, per machine for rolling updates | ⬜ |
 | `lb`: load balancer and target group, enough healthy targets in ≥ 2 AZs | ⬜ |
 | `--probe` (opt-in, read-only through SSM): deb versions, git checkout, services running | ⬜ |

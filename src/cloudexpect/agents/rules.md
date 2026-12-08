@@ -16,6 +16,9 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
    - `cloudexpect lint -c {expect}` (the policy files, offline);
    - `cloudexpect perms -c {expect} --as NAME=PROFILE` (what is deployed for that identity, against the files).
 
+   If the file has `[vms.*]`: `cloudexpect vms -c {expect} --profile <read-only profile>` (count, type,
+   image, AZ spread, health of the machines).
+
    `cloudexpect leftovers -c {expect} --profile <read-only profile>` shows tagged resources the agreement
    doesn't describe.
 4. **Report** each result as it is:
@@ -30,7 +33,7 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
 ## Building (only when the user wants it built)
 
 cloudexpect builds networks only (VPC, subnets, internet gateway, routes, security groups, peering,
-private zone). For anything else, say so; don't improvise.
+private zone). Machines (`[vms.*]`) are checked, not launched. For anything else, say so; don't improvise.
 
 1. `cloudexpect plan -c {expect} --profile <read-only profile> --out plan.json`. Show the user the steps.
    Exit 1 is a **conflict**: something of the agreement exists but isn't cloudexpect's. Report it, don't

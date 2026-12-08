@@ -5,6 +5,7 @@ sites' regions):
 - network resources (VPC, subnet, internet gateway, route table, security group and rule, peering) that
   are not part of an agreed VPC → FAIL: they shouldn't be there (a stray VPC from an earlier run, an extra
   security group).
+- machines of `[vms.*]` are described: not listed;
 - anything else tagged (instances, volumes, addresses, NAT gateways, ...) → WARN: cloudexpect doesn't
   describe it, and it may still cost money.
 
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 from ..config import Config
 from ..result import Report, Status
+from . import vms
 from .network import Stop, _call, _tag_filters
 
 NETWORK_TYPES = {"vpc", "subnet", "internet-gateway", "route-table", "security-group", "security-group-rule",
@@ -109,9 +111,12 @@ def run(cfg: Config, clients) -> Report:
             agreed = _agreed_ids(rep, cfg, region, clients("ec2", region))
             if agreed is None:
                 continue
+            machines = vms.instance_ids(cfg, region, clients) if cfg.vms else set()
             stray, other = [], []
             for arn in tagged:
                 kind, rid = _parse(arn)
+                if kind == "instance" and rid in machines:
+                    continue
                 if kind in NETWORK_TYPES:
                     if rid not in agreed:
                         stray.append(f"{kind} {rid}")

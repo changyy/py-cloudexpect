@@ -1,6 +1,7 @@
 """A small stateful fake of the EC2 calls cloudexpect uses, per region. Close enough to AWS where it
 matters: a new VPC comes with an untagged main route table and default security group; a VPC can't be
 deleted while subnets, gateways, route tables or groups are still in it; filters on tags, vpc-id, cidr."""
+import fnmatch
 import itertools
 
 
@@ -38,6 +39,10 @@ def _match(obj, filters):
             ok = any(a["VpcId"] in values for a in obj.get("Attachments", []))
         elif name == "group-id":
             ok = obj.get("GroupId") in values
+        elif name == "instance-state-name":
+            ok = obj["State"]["Name"] in values
+        elif name == "name":
+            ok = any(fnmatch.fnmatchcase(obj.get("Name", ""), v) for v in values)
         elif name in ("state", "zone-type", "requester-vpc-info.vpc-id", "accepter-vpc-info.vpc-id", "status-code"):
             ok = True
         else:
@@ -51,7 +56,42 @@ class Region:
     def __init__(self, name, cloud):
         self.name, self.cloud = name, cloud
         self.vpcs, self.subnets, self.igws, self.rts, self.sgs, self.rules = {}, {}, {}, {}, {}, {}
-        self.extra = []       # (arn path, tags) of other tagged resources, e.g. ("instance/i-1", [...])
+        self.extra = []       # (arn path, tags) of other tagged resources, e.g. ("volume/vol-1", [...])
+        self.instances, self.images = {}, {}
+
+    # --- machines (launched by the tests: cloudexpect only reads them)
+    def add_image(self, name, created, owner="self"):
+        iid = _id("ami")
+        self.images[iid] = {"ImageId": iid, "Name": name, "CreationDate": created, "OwnerId": owner, "State": "available"}
+        return iid
+
+    def launch(self, vpc, az, image, itype="t4g.small", tags=(), state="running", checks=("ok", "ok"), tokens="required"):
+        iid = _id("i")
+        self.instances[iid] = {"InstanceId": iid, "VpcId": vpc, "ImageId": image, "InstanceType": itype,
+                               "Placement": {"AvailabilityZone": f"{self.name}{az}"}, "State": {"Name": state},
+                               "MetadataOptions": {"HttpTokens": tokens}, "_checks": checks,
+                               "Tags": [{"Key": k, "Value": v} for k, v in dict(tags).items()]}
+        return iid
+
+    def describe_instances(self, Filters=None, NextToken=None):
+        found = [{k: v for k, v in i.items() if not k.startswith("_")} for i in self.instances.values() if _match(i, Filters)]
+        page = 2                         # small pages, so the caller must follow NextToken
+        start = int(NextToken or 0)
+        more = start + page < len(found)
+        out = {"Reservations": [{"Instances": found[start:start + page]}]}
+        if more:
+            out["NextToken"] = str(start + page)
+        return out
+
+    def describe_instance_status(self, InstanceIds, IncludeAllInstances=False):
+        return {"InstanceStatuses": [
+            {"InstanceId": i, "InstanceState": {"Name": self.instances[i]["State"]["Name"]},
+             "InstanceStatus": {"Status": self.instances[i]["_checks"][0]},
+             "SystemStatus": {"Status": self.instances[i]["_checks"][1]}} for i in InstanceIds]}
+
+    def describe_images(self, Owners=None, Filters=None, ImageIds=None):
+        return {"Images": [i for i in self.images.values() if _match(i, Filters)
+                           and (not Owners or i["OwnerId"] in Owners)]}
 
     # --- describe
     def describe_availability_zones(self, Filters=None):
@@ -249,6 +289,7 @@ class Tagging:
             + [(f"internet-gateway/{k}", v) for k, v in self.r.igws.items()] + [(f"route-table/{k}", v) for k, v in self.r.rts.items()] \
             + [(f"security-group/{k}", v) for k, v in self.r.sgs.items()] \
             + [(f"vpc-peering-connection/{k}", v) for k, v in self.r.cloud.peerings.items() if v["_ra"] == self.r.name] \
+            + [(f"instance/{k}", v) for k, v in self.r.instances.items()] \
             + [(path, {"Tags": tags}) for path, tags in self.r.extra]
         out = []
         for path, obj in items:
@@ -285,6 +326,16 @@ class Route53:
         del self.zones[Id]
 
 
+class SSM:
+    def __init__(self, cloud):
+        self.cloud = cloud
+
+    def get_parameter(self, Name):
+        if Name not in self.cloud.parameters:
+            raise ApiError("ParameterNotFound", Name)
+        return {"Parameter": {"Name": Name, "Value": self.cloud.parameters[Name]}}
+
+
 class STS:
     def __init__(self, account):
         self.account = account
@@ -302,10 +353,13 @@ class Cloud:
         self.peerings = {}
         self.route53 = Route53(self)
         self.tagging_denied = False
+        self.parameters = {}          # SSM parameters, e.g. an image id published under a name
 
     def __call__(self, service, region):
         if service == "sts":
             return STS(self.account)
+        if service == "ssm":
+            return SSM(self)
         if service == "route53":
             return self.route53
         if service == "resourcegroupstaggingapi":

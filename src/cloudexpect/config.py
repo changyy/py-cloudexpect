@@ -26,6 +26,17 @@
     between      = ["a", "b"]
     private_zone = "lab.internal"       # optional
 
+    [vms.web]                           # machines: checked (`cloudexpect vms`), not built
+    site     = "a"                      # a site of [network.sites]
+    count    = 2                        # running machines expected
+    type     = "t4g.small"              # optional instance type
+    image    = { ssm = "/aws/service/debian/release/12/latest/arm64" }   # or { id = "ami-..." },
+                                        # or { name = "web-*", owner = "self" }: the newest match
+    min_azs  = 2                        # optional: spread over at least this many AZs
+    min_healthy = 2                     # optional (default: count): running with both status checks ok
+    imdsv2   = true                     # default: tokens required
+    select   = { Role = "web" }         # optional (default: Role = <name>): tags that pick these machines
+
     [lint]
     ignore = ["CE105:policies/full-access.json"]   # rule, or rule:glob relative to this file
 
@@ -76,6 +87,30 @@ class Peering:
 
 
 @dataclass
+class Image:
+    id: str = ""
+    name: str = ""              # AMI name pattern: the newest match is expected
+    owner: str = "self"
+    ssm: str = ""               # SSM parameter holding the AMI id (e.g. /aws/service/...)
+
+    def describe(self) -> str:
+        return self.id or (f"newest {self.name!r} of {self.owner}" if self.name else f"ssm {self.ssm}")
+
+
+@dataclass
+class VmGroup:
+    name: str
+    site: str
+    count: int
+    type: str = ""
+    image: Image | None = None
+    min_azs: int = 1
+    min_healthy: int | None = None
+    imdsv2: bool = True
+    select: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class PermissionExpectation:
     name: str
     files: list[Path]
@@ -96,6 +131,7 @@ class Config:
     sites: dict[str, Site] = field(default_factory=dict)
     peerings: list[Peering] = field(default_factory=list)
     permissions: list[PermissionExpectation] = field(default_factory=list)
+    vms: dict[str, VmGroup] = field(default_factory=dict)
     lint_known_keys: list[str] = field(default_factory=list)
     lint_ignore: list[str] = field(default_factory=list)   # "CE105" or "CE105:<glob relative to this file>"
     agreement: dict = field(default_factory=dict)          # who agreed, when, why
@@ -175,6 +211,9 @@ def parse(raw: dict, path: Path | None = None) -> Config:
             raise ConfigError(f"network.peering.between must name two sites of network.sites, got {between}")
         cfg.peerings.append(Peering(between[0], between[1], p.get("private_zone")))
 
+    for name, v in raw.get("vms", {}).items():
+        cfg.vms[name] = _vm_group(name, v, cfg)
+
     for name, p in raw.get("permissions", {}).items():
         files = [(base / f) for f in _list(p.get("files"))]
         if not files:
@@ -204,6 +243,37 @@ def parse(raw: dict, path: Path | None = None) -> Config:
     cfg.lint_known_keys = _list(raw.get("lint", {}).get("known_condition_keys"))
     cfg.lint_ignore = [str(x) for x in _list(raw.get("lint", {}).get("ignore"))]
     return cfg
+
+
+def _vm_group(name: str, v: dict, cfg: Config) -> VmGroup:
+    where = f"vms.{name}"
+    if v.get("site") not in cfg.sites:
+        raise ConfigError(f"{where}.site must name a site of [network.sites], got {v.get('site')!r}")
+    count = v.get("count")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        raise ConfigError(f"{where}.count must be a whole number >= 0, got {count!r}")
+    img = v.get("image")
+    image = None
+    if isinstance(img, str):
+        image = Image(id=img)
+    elif isinstance(img, dict):
+        given = [k for k in ("id", "name", "ssm") if img.get(k)]
+        if len(given) != 1:
+            raise ConfigError(f"{where}.image needs exactly one of id, name, ssm (got {', '.join(given) or 'none'})")
+        image = Image(id=str(img.get("id", "")), name=str(img.get("name", "")), owner=str(img.get("owner", "self")),
+                      ssm=str(img.get("ssm", "")))
+    elif img is not None:
+        raise ConfigError(f"{where}.image must be an AMI id or a table with id, name or ssm")
+    min_azs = v.get("min_azs", 1)
+    min_healthy = v.get("min_healthy")
+    for key, val in (("min_azs", min_azs), ("min_healthy", min_healthy)):
+        if val is not None and (not isinstance(val, int) or isinstance(val, bool) or val < 0):
+            raise ConfigError(f"{where}.{key} must be a whole number >= 0, got {val!r}")
+    if min_healthy is not None and min_healthy > count:
+        raise ConfigError(f"{where}.min_healthy ({min_healthy}) is more than count ({count})")
+    select = {str(k): str(x) for k, x in (v.get("select") or {"Role": name}).items()}
+    return VmGroup(name, v["site"], count, str(v.get("type", "")), image, min_azs, min_healthy,
+                   bool(v.get("imdsv2", True)), select)
 
 
 def expired(cfg: Config, today: datetime.date | None = None) -> bool:

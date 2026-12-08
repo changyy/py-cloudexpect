@@ -4,6 +4,8 @@
       Offline: lint policy documents; with -c also check [permissions.*] expectations.
   cloudexpect network -c expect.toml [--profile NAME] [--json]
       Read-only: is the network as agreed?
+  cloudexpect vms -c expect.toml [--profile NAME] [--json]
+      Read-only: are the machines as agreed (count, type, image, IMDSv2, AZ spread, health)?
   cloudexpect perms -c expect.toml --as NAME=PROFILE [--as ...] [--json]
       Read-only: the policy deployed for each identity vs your files (drift), and may / may not, live.
   cloudexpect leftovers -c expect.toml [--profile NAME] [--json]
@@ -224,6 +226,14 @@ def cmd_leftovers(args, clients=None) -> Report:
     return leftovers.run(cfg, clients or boto3_factory(args.profile))
 
 
+def cmd_vms(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .checks import vms
+
+    cfg = load(args.config)
+    return vms.run(cfg, clients or boto3_factory(args.profile))
+
+
 def cmd_perms(args, factory=None) -> Report:
     from .aws import boto3_factory
     from .checks import perms
@@ -356,6 +366,12 @@ def main(argv: list[str] | None = None) -> int:
     lp2.add_argument("--json", action="store_true")
     lp2.set_defaults(fn=cmd_leftovers)
 
+    vp = sub.add_parser("vms", help="read-only: are the machines as agreed (count, type, image, spread, health)?")
+    vp.add_argument("-c", "--config", required=True)
+    vp.add_argument("--profile", help="a read-only profile is enough")
+    vp.add_argument("--json", action="store_true")
+    vp.set_defaults(fn=cmd_vms)
+
     pm = sub.add_parser("perms", help="read-only: is the deployed policy the one in your files; may / may not, live")
     pm.add_argument("-c", "--config", required=True)
     pm.add_argument("--as", dest="as_", action="append", metavar="NAME=PROFILE",
@@ -404,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
                          "SKILL.md), a section in AGENTS.md, or both. An existing expect.toml is kept")
     ip.set_defaults(fn=cmd_init, raw=True)
 
-    for sp_ in (lp, np, pm, lp2, pp, app, dp):
+    for sp_ in (lp, np, vp, pm, lp2, pp, app, dp):
         sp_.add_argument("--junit", metavar="FILE", help="also write the results as JUnit XML (for CI)")
 
     args = ap.parse_args(argv)

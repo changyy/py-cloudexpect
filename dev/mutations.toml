@@ -81,3 +81,21 @@ find = '''    if type(e).__name__ in SIGN_IN_ERRORS or error_code(e) in {"Expire
         return "sign-in"'''
 replace = '''    if False:
         return "sign-in"'''
+
+[[mutation]]
+why  = "a machine from another (older) image is FAIL: it's what a rolling update hasn't replaced yet"
+file = "src/cloudexpect/checks/vms.py"
+find = 'for i in running if i.get("ImageId") != want],'
+replace = 'for i in running if False],'
+
+[[mutation]]
+why  = "fewer AZs than min_azs is FAIL: one AZ outage or update takes every machine"
+file = "src/cloudexpect/checks/vms.py"
+find = "if len(azs) < group.min_azs:"
+replace = "if False:"
+
+[[mutation]]
+why  = "machines still starting are TODO, impaired ones FAIL: never PASS below min_healthy"
+file = "src/cloudexpect/checks/vms.py"
+find = "    if len(healthy) >= need:"
+replace = "    if len(healthy) + len(sick) >= need:"
