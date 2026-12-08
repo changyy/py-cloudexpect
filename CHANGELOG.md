@@ -2,49 +2,12 @@
 
 Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
 
-## UNRELEASED
+## UNRELEASED (first release)
 
-For agents, and for supervising an agreed design.
+AWS only. For people and AI agents who agree on a cloud design, write it down as `expect.toml`, and want
+the cloud supervised against it.
 
-- `cloudexpect schema`: the JSON Schema of `expect.toml`, so an agent writes a valid file in one go.
-- `cloudexpect init [--example NAME] [--out FILE] [--list]`: start from an example (`two-region-peering`).
-- `cloudexpect init --agent claude|agents-md|all`: also write the rules for an AI agent, as a Claude Code
-  skill (`.claude/skills/cloudexpect/SKILL.md`) and/or a marked section in `AGENTS.md`, from one template.
-  The rules: schema first; agree before writing; check read-only; report as is; no silent fixes; no `--yes`
-  without the user's agreement. Existing files are kept unless `--force`; an existing `expect.toml` is
-  kept when `--agent` is given.
-- `[agreement]` in `expect.toml` (summary, agreed_by, date, reason, ref): the conclusion the file records.
-  It heads every report and the `--json` output. Unknown keys are refused.
-- Refusals say what and where: the action (`route53:ListHostedZonesByVPC`) and the layer that refused
-  (an SCP, the identity's own Deny, a permissions boundary, a resource or session policy, or nothing
-  allowing it). When nothing allows it, the hint mentions a deployed policy copy older than its file.
-- Identical results are merged and counted (`(×2)`).
-- `TODO` names the next step.
-- `--json` carries `"format": 1`.
-- **`cloudexpect plan` / `apply` / `destroy`** (network only, per site: VPC, subnets, internet gateway,
-  route table with the default route, security group with exactly the agreed ingress).
-  - plan is read-only;
-  - apply runs only the plan that was shown, and refuses if the file or the cloud changed since;
-  - ownership by tags (`ManagedBy=cloudexpect`), with no state file; a resource of the agreement that
-    isn't cloudexpect's is a conflict, never touched;
-  - y/N, or `--yes`;
-  - check after apply;
-  - a stopped run resumes with a new plan.
-
-  Between sites:
-  - VPC peering (created and accepted, active before routes are added);
-  - routes both ways;
-  - a private hosted zone attached to both VPCs.
-
-  destroy removes the zone and the peering before the VPCs.
-- **Unknown keys in `expect.toml` are refused** (exit 2), with the nearest known key:
-  `unknown key 'network.sites.a.subnet' (did you mean 'subnets'?)`. Before this, a typo meant a check that
-  silently never ran, so a report could say PASS for something it never checked. The schema
-  (`cloudexpect schema`) is the one definition of which keys exist.
-
-## 1.20261208.1211123
-
-First release. AWS only.
+### Supervise (read-only)
 
 - `cloudexpect lint`: offline lint of IAM / SCP policy documents.
   - Condition keys that don't exist (CE101). `ec2:DryRun` is one: a dry run is authorized exactly like
@@ -61,3 +24,47 @@ First release. AWS only.
   A file named by several permission sets is linted once, and is shown without `../`.
 - Results `PASS / WARN / TODO / FAIL / ERROR`; exit codes `0` as expected, `3` not there yet,
   `1` differs, `2` could not check; `--json` with the version.
+
+### For agents, and for an agreed design
+
+- `cloudexpect schema`: the JSON Schema of `expect.toml`, so an agent writes a valid file in one go.
+- `cloudexpect init [--example NAME] [--out FILE] [--list]`: start from an example (`two-region-peering`).
+- `cloudexpect init --agent claude|agents-md|all`: also write the rules for an AI agent, as a Claude Code
+  skill (`.claude/skills/cloudexpect/SKILL.md`) and/or a marked section in `AGENTS.md`, from one template.
+  The rules:
+  - schema first; agree before writing;
+  - check read-only; report as is; no silent fixes;
+  - building is plan → the user's yes to that plan → apply;
+  - no `--yes` without the user's agreement. Existing files are kept unless `--force`; an existing `expect.toml` is
+  kept when `--agent` is given.
+- `[agreement]` in `expect.toml` (summary, agreed_by, date, reason, ref): the conclusion the file records.
+  It heads every report and the `--json` output. Unknown keys are refused.
+- Refusals say what and where: the action (`route53:ListHostedZonesByVPC`) and the layer that refused
+  (an SCP, the identity's own Deny, a permissions boundary, a resource or session policy, or nothing
+  allowing it). When nothing allows it, the hint mentions a deployed policy copy older than its file.
+- Identical results are merged and counted (`(×2)`).
+- `TODO` names the next step.
+- `--json` carries `"format": 1`.
+- **Unknown keys in `expect.toml` are refused** (exit 2), with the nearest known key:
+  `unknown key 'network.sites.a.subnet' (did you mean 'subnets'?)`. Before this, a typo meant a check that
+  silently never ran, so a report could say PASS for something it never checked. The schema
+  (`cloudexpect schema`) is the one definition of which keys exist.
+
+### Build simple networks
+
+- **`cloudexpect plan` / `apply` / `destroy`** (network only, per site: VPC, subnets, internet gateway,
+  route table with the default route, security group with exactly the agreed ingress).
+  - plan is read-only;
+  - apply runs only the plan that was shown, and refuses if the file or the cloud changed since;
+  - ownership by tags (`ManagedBy=cloudexpect`), with no state file; a resource of the agreement that
+    isn't cloudexpect's is a conflict, never touched;
+  - y/N, or `--yes`;
+  - check after apply;
+  - a stopped run resumes with a new plan.
+
+  Between sites:
+  - VPC peering (created and accepted, active before routes are added);
+  - routes both ways;
+  - a private hosted zone attached to both VPCs.
+
+  destroy removes the zone and the peering before the VPCs.

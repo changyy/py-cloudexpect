@@ -7,14 +7,14 @@ name = "cloudexpect"
 # Version is read dynamically from src/cloudexpect/_version.py (single source of truth).
 # Scheme: 1.YYYYmmdd.1HHmmss. See [tool.hatch.version] below.
 dynamic = ["version"]
-description = "Describe what your cloud should look like; get PASS / TODO / FAIL. Read-only checks and offline IAM policy lint."
+description = "Supervise the cloud against the design you and your AI agent agreed on: PASS / TODO / FAIL. Read-only checks, offline IAM policy lint, plan and apply for simple networks."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Yuan-Yi Chang", email = "changyy.csie@gmail.com" }]
 requires-python = ">=3.11"
 dependencies = []
-keywords = ["aws", "iam", "policy", "lint", "infrastructure", "checks", "drift"]
+keywords = ["aws", "iam", "policy", "lint", "infrastructure", "checks", "drift", "vpc", "plan", "apply", "ai-agent"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",

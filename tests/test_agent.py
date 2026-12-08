@@ -94,6 +94,7 @@ def test_init_agent_claude_writes_a_skill_and_keeps_an_existing_expect(tmp_path,
     assert skill.startswith("---\nname: cloudexpect\ndescription: ")
     assert "infra.toml" in skill and "{expect}" not in skill
     assert "Drift is never fixed silently" in skill and "--yes" in skill
+    assert "## Building" in skill and "Wait for the user's explicit yes" in skill and "plan.json" in skill
     skill_path = tmp_path / ".claude/skills/cloudexpect/SKILL.md"
     skill_path.write_text("edited")
     main(["init", "--out", str(out), "--agent", "claude"])

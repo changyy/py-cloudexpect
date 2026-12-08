@@ -220,7 +220,7 @@ AGENTS = Path(__file__).parent / "agents"
 MARK_START, MARK_END = "<!-- cloudexpect:start -->", "<!-- cloudexpect:end -->"
 SKILL_HEAD = """---
 name: cloudexpect
-description: Supervise the cloud against {expect}, the cloud design agreed with the user, using cloudexpect. Write or update the agreement, check the cloud read-only, report PASS / TODO / FAIL / ERROR. Use when the user talks about the cloud network design, checking or verifying the cloud, drift, or {expect}.
+description: Supervise the cloud against {expect}, the cloud design agreed with the user, using cloudexpect. Write or update the agreement, check the cloud read-only, report PASS / TODO / FAIL / ERROR, and build simple networks with plan and apply only after the user's yes. Use when the user talks about the cloud network design, checking, verifying or building it, drift, or {expect}.
 ---
 
 """

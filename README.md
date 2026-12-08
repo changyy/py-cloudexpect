@@ -6,8 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 **Write down the cloud design you and your AI agent agreed on, and let cloudexpect supervise the cloud
-against it: `PASS` / `TODO` / `FAIL`.** It does read-only checks of the real cloud, plus an offline lint
-of IAM policies.
+against it: `PASS` / `TODO` / `FAIL`.** It checks the real cloud read-only, lints IAM policies offline, and can
+build simple networks from the same file (plan, then apply).
 
 ```bash
 uvx cloudexpect lint policies/*.json
@@ -15,8 +15,9 @@ uvx cloudexpect lint policies/*.json
 
 It tells **"not built yet" (`TODO`)** apart from **"built, but different" (`FAIL`)**. When you build
 step by step, by hand, with Terraform, or with an AI agent, those need different actions: show the plan
-and build it, or stop and look. cloudexpect only ever reads (Describe / List / Get), so it is safe to hand
-to an agent, a CI job or a schedule.
+and build it, or stop and look. Checking and planning only read (Describe / List / Get), so they are safe to
+hand to an agent, a CI job or a schedule. Building is separate: `apply` runs only a plan that was shown,
+with a build identity and a person's yes.
 
 > **Status: AWS only.** This release implements AWS. The expectation file already names the provider
 > (`[target] provider = "aws"`, the default), so other clouds can be added without changing its shape.
@@ -58,7 +59,8 @@ cloudexpect --version
 ```
 
 `cloudexpect` alone has no dependencies (lint). The `[aws]` extra adds boto3 for the AWS checks, which
-use your usual AWS credentials (`--profile`, `AWS_PROFILE`, SSO and so on). Give it a **read-only** identity.
+use your usual AWS credentials (`--profile`, `AWS_PROFILE`, SSO and so on). Use a **read-only** identity for
+`network` and `plan`, and a separate build identity only for `apply` / `destroy`.
 
 ---
 
@@ -173,7 +175,9 @@ between markers. `--agent all` does both. The rules:
 - agree on the design with the user before writing it, and keep `[agreement]` true;
 - check with a read-only identity only;
 - report TODO / FAIL / ERROR as they are;
-- never fix drift silently, and never pass `--yes` without the user's agreement in the conversation.
+- never fix drift silently;
+- to build: plan, show it, wait for the user's yes to that plan, then apply;
+- never pass `--yes` without the user's agreement in the conversation.
 
 An existing `expect.toml` or skill is kept unless `--force`.
 

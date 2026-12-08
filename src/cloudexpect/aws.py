@@ -1,6 +1,7 @@
 """AWS access: a client factory (boto3 by default, replaceable in tests) and error classification.
 
-cloudexpect only ever calls Describe / List / Get APIs.
+Checks and plans only call Describe / List / Get. Only `apply` / `destroy` (cloudexpect.build) create or
+delete, with the identity they are given.
 """
 from __future__ import annotations
 
