@@ -1,0 +1,26 @@
+# Two regions joined by peering; machines admit only ping and SSH from the two networks.
+[target]
+provider = "aws"
+account = "111111111111"
+tags    = { Project = "demo", Env = "lab" }
+
+[network.sites.a]
+region  = "ap-southeast-5"
+cidr    = "10.100.0.0/16"
+subnets = 2
+ingress = [ { proto = "icmp", from = "@sites" }, { proto = "tcp", port = 22, from = "@sites" } ]
+
+[network.sites.b]
+region  = "ap-northeast-3"
+cidr    = "10.101.0.0/16"
+subnets = 2
+ingress = [ { proto = "icmp", from = "@sites" }, { proto = "tcp", port = 22, from = "@sites" } ]
+
+[network.peering]
+between      = ["a", "b"]
+private_zone = "lab.internal"
+
+[permissions.readonly]
+files = ["policies/readonly.json"]
+allow = ["ec2:DescribeVpcs", "ec2:DescribeVpcAttribute", "ec2:DescribeVolumes"]
+deny  = ["ec2:CreateVpc", "ec2:RunInstances"]

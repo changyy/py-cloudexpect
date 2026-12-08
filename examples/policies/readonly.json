@@ -1,0 +1,3 @@
+{"Version": "2012-10-17", "Statement": [
+  {"Sid": "Look", "Effect": "Allow", "Action": ["ec2:Describe*"], "Resource": "*"},
+  {"Sid": "NeverCreate", "Effect": "Deny", "Action": ["ec2:Create*", "ec2:RunInstances"], "Resource": "*"}]}

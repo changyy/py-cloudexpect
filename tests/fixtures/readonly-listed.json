@@ -1,0 +1,6 @@
+{"Version": "2012-10-17", "Statement": [
+  {"Sid": "Look", "Effect": "Allow",
+   "Action": ["ec2:DescribeVpcs", "ec2:DescribeSubnets", "ec2:DescribeSecurityGroups"], "Resource": "*",
+   "Condition": {"StringEquals": {"aws:RequestedRegion": ["ap-southeast-5"]}}},
+  {"Sid": "OfficeOnly", "Effect": "Deny", "Action": "*", "Resource": "*",
+   "Condition": {"NotIpAddress": {"aws:SourceIp": ["203.0.113.10/32"]}, "Bool": {"aws:ViaAWSService": "false"}}}]}

@@ -1,0 +1,3 @@
+{"Version": "2012-10-17", "Statement": [
+  {"Sid": "OnlyDryRun", "Effect": "Allow", "Action": "ec2:RunInstances", "Resource": "*",
+   "Condition": {"Bool": {"ec2:DryRun": "true"}}}]}

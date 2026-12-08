@@ -1,0 +1,8 @@
+{"Version": "2012-10-17", "Statement": [
+  {"Sid": "OnlyTwoRegions", "Effect": "Deny",
+   "NotAction": ["iam:*", "sts:*", "organizations:*", "route53:*", "ce:*", "budgets:*"], "Resource": "*",
+   "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-southeast-5", "ap-northeast-3"]}}},
+  {"Sid": "ProjectTag", "Effect": "Deny", "Action": "ec2:RunInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
+   "Condition": {"Null": {"aws:RequestTag/Project": "true"}}},
+  {"Sid": "EnvTag", "Effect": "Deny", "Action": "ec2:RunInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
+   "Condition": {"Null": {"aws:RequestTag/Env": "true"}}}]}

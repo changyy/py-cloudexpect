@@ -1,0 +1,212 @@
+# cloudexpect
+
+[![PyPI](https://img.shields.io/pypi/v/cloudexpect.svg)](https://pypi.org/project/cloudexpect/)
+[![PyPI Downloads](https://static.pepy.tech/badge/cloudexpect)](https://pepy.tech/projects/cloudexpect)
+[![Python](https://img.shields.io/pypi/pyversions/cloudexpect.svg)](https://pypi.org/project/cloudexpect/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
+**Describe what your cloud should look like, and get `PASS` / `TODO` / `FAIL`.** It does read-only
+checks of the real cloud, plus an offline lint of IAM policies.
+
+```bash
+uvx cloudexpect lint policies/*.json
+```
+
+It tells **"not built yet" (`TODO`)** apart from **"built, but different" (`FAIL`)**. When you build
+step by step, by hand, with Terraform, or with an AI agent, those need different actions: show the plan
+and build it, or stop and look. cloudexpect only ever reads (Describe / List / Get), so it is safe to hand
+to an agent, a CI job or a schedule.
+
+> **Status: AWS only.** This release implements AWS. The expectation file already names the provider
+> (`[target] provider = "aws"`, the default), so other clouds can be added without changing its shape.
+> GCP is planned (see [Roadmap](#roadmap)). Any other provider is rejected with exit code 2.
+
+---
+
+## Features
+
+| # | Feature | How |
+|---|---------|-----|
+| 1 | Lint IAM / SCP policy documents, offline | No AWS account, no dependencies; rules CE001–CE107 below |
+| 2 | "This policy set **may** / **may not** do X" | Per-action expectations in `expect.toml`, including *must allow* (CE201 / CE202) |
+| 3 | The network as designed, read-only | Per region: VPC by tags + CIDR, subnets, internet gateway, security group ingress **exactly** as expected. Between regions: peering, routes both ways, private hosted zone |
+| 4 | `TODO` vs `FAIL` vs `ERROR` | Exit `3` not built yet, `1` differs, `2` could not check (not signed in, no permission); `0` as expected |
+| 5 | Machine-readable | `--json`, with the tool version |
+| 6 | Nothing hard-coded | Regions, CIDRs, tags, account and permissions all come from your expectation file |
+| 7 | Refuses the wrong account | `[target] account` stops the check if the credentials point elsewhere |
+
+---
+
+## Install
+
+Run it without installing (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uvx cloudexpect lint policies/*.json                                     # lint only
+uvx --from 'cloudexpect[aws]' cloudexpect network -c expect.toml         # AWS checks need boto3
+```
+
+Or install it as a command:
+
+```bash
+uv tool install 'cloudexpect[aws]'      # or: pip install 'cloudexpect[aws]'
+cloudexpect --version
+```
+
+`cloudexpect` alone has no dependencies (lint). The `[aws]` extra adds boto3 for the AWS checks, which
+use your usual AWS credentials (`--profile`, `AWS_PROFILE`, SSO and so on). Give it a **read-only** identity.
+
+---
+
+## Usage
+
+### 1. Lint policies (offline)
+
+```bash
+cloudexpect lint policies/*.json [--known-key KEY] [--json]
+```
+
+| Rule | Finding | |
+|------|---------|---|
+| CE101 | Condition key does not exist, e.g. `ec2:DryRun`: a dry run is authorized exactly like the real call, so "allow only the dry run" cannot be written | FAIL |
+| CE102 | Several keys in one `Null` block of a Deny: they are ANDed, so it denies only when **all** are missing. Write one statement per required tag | FAIL |
+| CE103 | Malformed action | FAIL |
+| CE104 | A Deny by `aws:RequestedRegion` that also blocks global services (IAM, STS, Route 53, billing). Exempt them with `NotAction` | WARN |
+| CE105 | Allow `*` on `*` without a condition | WARN |
+| CE106 / CE107 / CE001 | Duplicate Sid, Effect neither Allow nor Deny, not a policy document | WARN / FAIL |
+
+Condition keys are checked against a bundled list for `aws`, `ec2`, `iam`, `sts`, `ssm`, `s3` and `route53`.
+If AWS adds a key before this list does, pass `--known-key` or list it under `[lint] known_condition_keys`.
+For the authoritative grammar check, also run IAM Access Analyzer `ValidatePolicy`.
+
+### 2. Expect what a policy set may and may not do
+
+```toml
+[permissions.readonly]
+files = ["policies/readonly.json"]       # relative to the expectation file
+allow = ["ec2:DescribeVpcAttribute", "ec2:DescribeVolumes"]
+deny  = ["ec2:CreateVpc", "ec2:RunInstances"]
+```
+
+```bash
+cloudexpect lint -c expect.toml
+```
+
+```
+== permissions.readonly
+[FAIL] may ec2:DescribeVpcAttribute: no Allow statement covers it
+[PASS] may not ec2:CreateVpc: no Allow statement covers it
+```
+
+A classic: a read-only set that lists `Describe` actions one by one works until Terraform plans against
+an existing VPC, which needs `ec2:DescribeVpcAttribute`. `ec2:Describe*` doesn't break that way.
+
+Expectations are evaluated per action. Resources and conditions are not evaluated: an Allow with a
+condition counts as allowed, and a Deny with a condition is not counted as a deny.
+
+### 3. Check the network (AWS, read-only)
+
+```bash
+cloudexpect network -c expect.toml [--profile my-readonly] [--json]
+```
+
+```
+== site a (ap-southeast-5)
+[PASS] VPC vpc-0123… (10.100.0.0/16)
+[PASS] 2 subnets
+[PASS] internet gateway igw-0456…
+[FAIL] security group admits more than expected
+       tcp port 22 from 0.0.0.0/0
+
+== peering a <-> b
+[PASS] peering pcx-0789… active
+[PASS] routes 10.101.0.0/16 through pcx-0789…
+
+Result: differs from what is expected (5 PASS, 1 FAIL)
+```
+
+Routes are checked in every route table in use, including the main table when a subnet falls back to it.
+
+### 4. The expectation file
+
+```toml
+[target]
+provider = "aws"                         # default; only "aws" is implemented so far
+account  = "111111111111"                # refuse to check any other account
+tags     = { Project = "demo", Env = "lab" }
+
+[network.sites.a]
+region  = "ap-southeast-5"
+cidr    = "10.100.0.0/16"
+subnets = 2
+ingress = [ { proto = "icmp", from = "@sites" },          # @sites = the CIDRs of all sites
+            { proto = "tcp", port = 22, from = "@sites" } ]
+
+[network.sites.b]
+region  = "ap-northeast-3"
+cidr    = "10.101.0.0/16"
+subnets = 2
+ingress = [ { proto = "icmp", from = "@sites" }, { proto = "tcp", port = 22, from = "@sites" } ]
+
+[network.peering]
+between      = ["a", "b"]
+private_zone = "lab.internal"
+
+[lint]
+known_condition_keys = []                # keys AWS added after this release
+```
+
+A complete example: [`examples/`](./examples).
+
+### 5. In scripts, CI and agents
+
+```bash
+cloudexpect network -c expect.toml; case $? in
+  0) echo "as designed" ;;
+  3) terraform plan ;;                   # not built yet: show what would be created
+  *) exit 1 ;;                           # differs, or could not check
+esac
+```
+
+| Exit | Meaning |
+|------|---------|
+| `0` | everything as expected |
+| `3` | something is not there yet (`TODO`) |
+| `1` | something differs from what is expected (`FAIL`) |
+| `2` | could not check (`ERROR`: not signed in, no permission, bad expectation file) |
+
+`WARN` never changes the exit code.
+
+---
+
+## Roadmap
+
+| Area | AWS | GCP |
+|------|-----|-----|
+| Policy lint | ✅ IAM / SCP documents | ⬜ IAM role bindings and org policies (a different model: roles on resources, not policy documents) |
+| Network | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
+| Permissions (live) | ⬜ dry-run expectations | ⬜ `testIamPermissions` |
+| Leftovers, cost | ⬜ tagging API, Cost Explorer | ⬜ labels, billing export |
+
+What stays shared across providers: the shape of the expectation file, `PASS / TODO / FAIL / ERROR`,
+exit codes and `--json`.
+
+---
+
+## Versions
+
+`1.YYYYmmdd.1HHmmss`: the release date and time. `cloudexpect --version` shows it, as does
+`"version"` in `--json`. The single source is
+[`src/cloudexpect/_version.py`](./src/cloudexpect/_version.py). For changes, see [CHANGELOG.md](./CHANGELOG.md).
+
+## Develop
+
+```bash
+uv run --group dev pytest -q
+```
+
+Tests use small in-memory fakes of the AWS responses: no account, no cost.
+
+## License
+
+[MIT](./LICENSE)
