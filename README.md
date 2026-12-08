@@ -36,7 +36,8 @@ to an agent, a CI job or a schedule.
 | 6 | Nothing hard-coded | Regions, CIDRs, tags, account and permissions all come from your expectation file |
 | 7 | Refuses the wrong account | `[target] account` stops the check if the credentials point elsewhere |
 | 8 | Made for agents | `cloudexpect schema` (JSON Schema of `expect.toml`), `cloudexpect init` (start from an example), refusals that name the missing action and the layer that refused |
-| 9 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
+| 9 | Builds simple networks too | `plan` (read-only) → `apply` (only the plan shown, asks y/N) → `destroy` (only what it built, by tag) |
+| 10 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
 
 ---
 
@@ -130,7 +131,30 @@ Result: differs from what is expected (5 PASS, 1 FAIL)
 
 Routes are checked in every route table in use, including the main table when a subnet falls back to it.
 
-### 4. The expectation file
+### 4. Plan and apply (network only)
+
+Supervising comes first; for simple network setups cloudexpect can also build what was agreed:
+
+```bash
+cloudexpect plan -c expect.toml --profile my-readonly --out plan.json   # read-only: what would make it match
+cloudexpect apply plan.json --profile my-build                          # asks y/N, builds, then checks (exit 0 = done)
+cloudexpect destroy -c expect.toml --profile my-build                   # asks y/N, deletes only what it built
+```
+
+- **Builds per site:** VPC, subnets (`/24`s carved from the site CIDR, spread over availability zones),
+  internet gateway, a route table with the default route, a security group with exactly the agreed
+  ingress (extra rules are revoked).
+- **Not built yet:** peering and private zones. `plan` says so; build them another way for now.
+- **Apply runs only the plan that was shown.** It refuses if the expectation file or the cloud changed
+  since. Plan again, look, apply.
+- **Ownership by tags, no state file.** Everything carries your `[target] tags` plus `ManagedBy=cloudexpect`.
+  Only such resources are changed or deleted. Something of the agreement that exists but isn't
+  cloudexpect's (e.g. built with Terraform) is a conflict: reported, never touched.
+- **A person says yes.** Without a terminal it does nothing unless `--yes` is given. An agent passes
+  `--yes` only after the user agreed to that plan.
+- A run stopped halfway is resumed by planning and applying again; `destroy` removes what was built so far.
+
+### 5. The expectation file
 
 Start from an example, or give an agent the schema first:
 
@@ -191,7 +215,7 @@ together with a file holding AWS's default `FullAWSAccess` SCP (allow `*`), and 
 
 A complete example: [`examples/`](./examples).
 
-### 5. In scripts, CI and agents
+### 6. In scripts, CI and agents
 
 ```bash
 cloudexpect network -c expect.toml; case $? in
@@ -227,7 +251,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Network | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
 | Permissions (live) | ⬜ dry-run expectations | ⬜ `testIamPermissions` |
 | Leftovers, cost | ⬜ tagging API, Cost Explorer | ⬜ labels, billing export |
-| Plan, apply (network only) | ⬜ plan what would make the cloud match; apply only a plan that was shown, with a separate build identity; ownership by tags | ⬜ |
+| Plan, apply (network only) | ✅ one site: VPC, subnets, IGW, routes, security group. ⬜ peering, private zone | ⬜ |
 
 What stays shared across providers: the shape of the expectation file, `PASS / TODO / FAIL / ERROR`,
 exit codes and `--json`.

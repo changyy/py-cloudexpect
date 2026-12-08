@@ -4,6 +4,12 @@
       Offline: lint policy documents; with -c also check [permissions.*] expectations.
   cloudexpect network -c expect.toml [--profile NAME] [--json]
       Read-only: is the network as agreed?
+  cloudexpect plan -c expect.toml [--profile NAME] [--out plan.json]
+      Read-only: what would make the cloud match the agreement (network: VPC, subnets, IGW, routes, SG).
+  cloudexpect apply plan.json [--profile NAME] [--yes]
+      Build exactly that plan (asks y/N), then check. Refuses if the agreement or the cloud changed.
+  cloudexpect destroy -c expect.toml [--profile NAME] [--yes]
+      Delete only what cloudexpect built for this agreement (tag ManagedBy=cloudexpect).
   cloudexpect schema
       JSON Schema of expect.toml (give it to an agent before it writes one).
   cloudexpect init [--example NAME] [--out expect.toml] [--list] [--agent claude|agents-md|all]
@@ -83,6 +89,120 @@ def cmd_network(args) -> Report:
     cfg = load(args.config)
     rep = network.run(cfg, boto3_factory(args.profile))
     rep.agreement = cfg.agreement
+    return rep
+
+
+def _confirm(question: str, yes: bool) -> bool:
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        return False
+    print(f"{question} [y/N] ", end="", flush=True)
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def cmd_plan(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .build import network as build
+
+    cfg = load(args.config)
+    clients = clients or boto3_factory(args.profile)
+    rep, steps = build.plan(cfg, clients)
+    if args.out and rep.exit_code in (0, 3):
+        Path(args.out).write_text(json.dumps({
+            "format": 1, "tool": "cloudexpect", "version": __version__,
+            "config": str(Path(args.config).resolve()), "config_sha256": _sha256(Path(args.config)),
+            "account": cfg.account, "steps": build.steps_to_json(steps)}, indent=2) + "\n")
+        rep.add(Status.PASS, "plan.saved", f"plan saved to {args.out} ({len(steps)} step(s)); apply it with: "
+                f"cloudexpect apply {args.out} --profile <build profile>", where="plan")
+    return rep
+
+
+def cmd_apply(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .build import network as build
+    from .checks import network
+
+    rep = Report()
+    saved = json.loads(Path(args.plan).read_text())
+    cfg_path = Path(saved["config"])
+    if not cfg_path.exists() or _sha256(cfg_path) != saved["config_sha256"]:
+        rep.add(Status.ERROR, "apply.stale", f"{cfg_path} changed since the plan was made (or is gone): not applying",
+                "Plan again, look at it, then apply the new plan.")
+        return rep
+    cfg = load(cfg_path)
+    clients = clients or boto3_factory(args.profile)
+    now, steps = build.plan(cfg, clients)
+    if now.exit_code not in (0, 3):
+        now.add(Status.ERROR, "apply.refused", "the plan can't be applied as it stands (see above): nothing was changed")
+        return now
+    shown = [build.Step(**d).key for d in saved["steps"]]
+    if [s.key for s in steps] != shown:
+        rep.add(Status.ERROR, "apply.changed", "the cloud changed since the plan was made: not applying",
+                "Plan again, look at it, then apply the new plan.\n"
+                + "now:    " + "; ".join(s.describe() for s in steps) + "\nshown:  "
+                + "; ".join(build.Step(**d).describe() for d in saved["steps"]))
+        return rep
+    if steps:
+        print(f"Plan {args.plan}: {len(steps)} step(s) in account {cfg.account or '(not pinned)'}:")
+        for s in steps:
+            print(f"  {s.describe()}  [{s.site}]")
+        if not _confirm("Apply these steps?", args.yes):
+            rep.add(Status.TODO, "apply.declined", "not applied: it needs a person's yes",
+                    "Run it in a terminal and answer y, or pass --yes only after the user agreed to this plan.")
+            return rep
+        try:
+            build.apply_steps(cfg, steps, clients, print)
+        except Exception as e:  # noqa: BLE001
+            build._report_error(rep, e, "apply", "finish the plan")
+            rep.add(Status.ERROR, "apply.partial", "stopped halfway; what was created is tagged and kept",
+                    "Plan again: it shows what is left. Or `cloudexpect destroy` to remove what was built.")
+            return rep
+    after = network.run(cfg, clients)
+    after.agreement = cfg.agreement
+    return after
+
+
+def cmd_destroy(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .build import network as build
+    from .checks import network
+
+    cfg = load(args.config)
+    clients = clients or boto3_factory(args.profile)
+    rep = Report(agreement=cfg.agreement)
+    if not cfg.tags:
+        rep.add(Status.ERROR, "plan.tags", "[target] tags are required for destroy")
+        return rep
+    if not build._account_ok(rep, cfg, clients):
+        return rep
+    steps = build.destroy_steps(cfg, clients)
+    if not steps:
+        rep.add(Status.PASS, "destroy.none", "nothing managed by cloudexpect is left for this agreement")
+        return rep
+    print(f"Destroy: {len(steps)} step(s), only resources tagged ManagedBy=cloudexpect and {cfg.tags}:")
+    for s in steps:
+        print(f"  {s.describe()}  [{s.site}]")
+    if not _confirm("Delete these?", args.yes):
+        rep.add(Status.TODO, "destroy.declined", "not destroyed: it needs a person's yes",
+                "Run it in a terminal and answer y, or pass --yes only after the user agreed.")
+        return rep
+    try:
+        build.run_destroy(cfg, steps, clients, print)
+    except Exception as e:  # noqa: BLE001
+        build._report_error(rep, e, "destroy", "finish deleting")
+        return rep
+    left = build.destroy_steps(cfg, clients)
+    if left:
+        rep.add(Status.FAIL, "destroy.left", f"{len(left)} item(s) still there", "; ".join(s.describe() for s in left))
+    else:
+        rep.add(Status.PASS, "destroy.done", "everything this agreement had built is gone")
     return rep
 
 
@@ -178,6 +298,27 @@ def main(argv: list[str] | None = None) -> int:
     np.add_argument("--profile", help="AWS profile (default: the usual AWS environment)")
     np.add_argument("--json", action="store_true")
     np.set_defaults(fn=cmd_network)
+
+    pp = sub.add_parser("plan", help="read-only: what would make the cloud match the agreement")
+    pp.add_argument("-c", "--config", required=True)
+    pp.add_argument("--profile", help="a read-only profile is enough")
+    pp.add_argument("--out", help="save the plan, to apply exactly this plan later")
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(fn=cmd_plan)
+
+    app = sub.add_parser("apply", help="build what a saved plan lists (network only), then check")
+    app.add_argument("plan", help="plan file from `cloudexpect plan --out`")
+    app.add_argument("--profile", help="a profile allowed to build")
+    app.add_argument("--yes", action="store_true", help="don't ask (only after the user agreed to this plan)")
+    app.add_argument("--json", action="store_true")
+    app.set_defaults(fn=cmd_apply)
+
+    dp = sub.add_parser("destroy", help="delete what cloudexpect built for this agreement (tag ManagedBy=cloudexpect)")
+    dp.add_argument("-c", "--config", required=True)
+    dp.add_argument("--profile", help="a profile allowed to delete")
+    dp.add_argument("--yes", action="store_true", help="don't ask (only after the user agreed)")
+    dp.add_argument("--json", action="store_true")
+    dp.set_defaults(fn=cmd_destroy)
 
     sp = sub.add_parser("schema", help="print the JSON Schema of the expectation file (for agents and editors)")
     sp.set_defaults(fn=cmd_schema, raw=True)

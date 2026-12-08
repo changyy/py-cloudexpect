@@ -21,6 +21,17 @@ For agents, and for supervising an agreed design.
 - Identical results are merged and counted (`(×2)`).
 - `TODO` names the next step.
 - `--json` carries `"format": 1`.
+- **`cloudexpect plan` / `apply` / `destroy`** (network only, per site: VPC, subnets, internet gateway,
+  route table with the default route, security group with exactly the agreed ingress).
+  - plan is read-only;
+  - apply runs only the plan that was shown, and refuses if the file or the cloud changed since;
+  - ownership by tags (`ManagedBy=cloudexpect`), with no state file; a resource of the agreement that
+    isn't cloudexpect's is a conflict, never touched;
+  - y/N, or `--yes`;
+  - check after apply;
+  - a stopped run resumes with a new plan.
+
+  Peering and private zones are not built yet.
 - **Unknown keys in `expect.toml` are refused** (exit 2), with the nearest known key:
   `unknown key 'network.sites.a.subnet' (did you mean 'subnets'?)`. Before this, a typo meant a check that
   silently never ran, so a report could say PASS for something it never checked. The schema
