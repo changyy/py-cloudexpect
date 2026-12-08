@@ -16,6 +16,10 @@ For agents, and for supervising an agreed design.
 - Identical results are merged and counted (`(×2)`).
 - `TODO` names the next step.
 - `--json` carries `"format": 1`.
+- **Unknown keys in `expect.toml` are refused** (exit 2), with the nearest known key:
+  `unknown key 'network.sites.a.subnet' (did you mean 'subnets'?)`. Before this, a typo meant a check that
+  silently never ran, so a report could say PASS for something it never checked. The schema
+  (`cloudexpect schema`) is the one definition of which keys exist.
 
 ## 1.20261208.1211123
 

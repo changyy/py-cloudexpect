@@ -1,51 +1,55 @@
 """What an agent needs to start: the schema, an example to begin with, the agreement in reports."""
 import json
 import tomllib
+
+import pytest
 from pathlib import Path
 
 from cloudexpect.cli import EXAMPLES, main
 from cloudexpect.config import parse
 from cloudexpect.result import Report, Status
-from cloudexpect.schema import SCHEMA
+from cloudexpect.schema import SCHEMA, unknown_keys
 
 ROOT = Path(__file__).parent.parent
-
-
-def keys_allowed(schema: dict, data, path="") -> list[str]:
-    """Keys in data that the schema doesn't know (a small walk; no jsonschema dependency)."""
-    bad = []
-    if isinstance(data, dict) and schema.get("type") == "object":
-        props = schema.get("properties", {})
-        extra = schema.get("additionalProperties")
-        for k, v in data.items():
-            if k in props:
-                bad += keys_allowed(props[k], v, f"{path}.{k}")
-            elif isinstance(extra, dict):
-                bad += keys_allowed(extra, v, f"{path}.{k}")
-            elif extra is False:
-                bad.append(f"{path}.{k}")
-    if isinstance(data, list) and isinstance(schema.get("items"), dict):
-        for i, v in enumerate(data):
-            bad += keys_allowed(schema["items"], v, f"{path}[{i}]")
-    if "oneOf" in schema:
-        for alt in schema["oneOf"]:
-            alt = SCHEMA["$defs"][alt["$ref"].split("/")[-1]] if "$ref" in alt else alt
-            if not keys_allowed(alt, data, path):
-                return []
-        return [path]
-    return bad
 
 
 def test_schema_is_json_and_knows_every_key_of_the_examples():
     json.dumps(SCHEMA)
     for f in [*EXAMPLES.glob("*.toml"), ROOT / "examples" / "expect.toml"]:
         raw = tomllib.loads(f.read_text())
-        assert keys_allowed(SCHEMA, raw) == [], f.name
+        assert unknown_keys(raw) == [], f.name
         parse(raw, f)                                   # and the parser accepts it
 
 
-def test_schema_rejects_an_unknown_key():
-    assert keys_allowed(SCHEMA, {"network": {"sites": {"a": {"region": "r", "cidr": "10.0.0.0/16", "subnet": 2}}}})
+def test_schema_finds_an_unknown_key():
+    assert unknown_keys({"network": {"sites": {"a": {"region": "r", "cidr": "10.0.0.0/16", "subnet": 2}}}}) == [
+        ("network.sites.a.subnet", ["cidr", "ingress", "internet_gateway", "region", "subnets"])]
+
+
+@pytest.mark.parametrize("raw, says", [
+    ({"network": {"sites": {"a": {"region": "r", "cidr": "10.0.0.0/16", "subnet": 2}}}},
+     "unknown key 'network.sites.a.subnet' (did you mean 'subnets'?)"),
+    ({"taget": {"account": "111111111111"}}, "unknown key 'taget' (did you mean 'target'?)"),
+    ({"network": {"sites": {"a": {"region": "r", "cidr": "10.0.0.0/16",
+                                  "ingress": [{"proto": "tcp", "porrt": 22, "from": "10.0.0.0/8"}]}}}},
+     "unknown key 'network.sites.a.ingress[0].porrt' (did you mean 'port'?)"),
+    ({"network": {"peering": {"between": ["a", "b"], "zone": "x"}}}, "unknown key 'network.peering.zone'"),
+    ({"network": {"peering": [{"between": ["a", "b"], "zone": "x"}]}}, "unknown key 'network.peering[0].zone'"),
+    ({"agreement": {"sumary": "typo"}}, "did you mean 'summary'?"),
+    ({"lint": {"ignores": ["CE105"]}}, "did you mean 'ignore'?"),
+])
+def test_typos_are_refused_with_a_suggestion(raw, says):
+    from cloudexpect.config import ConfigError
+    with pytest.raises(ConfigError) as e:
+        parse(raw)
+    assert says in str(e.value) and "cloudexpect schema" in str(e.value)
+
+
+def test_cli_typo_is_could_not_check(tmp_path, capsys):
+    f = tmp_path / "expect.toml"
+    f.write_text('[network.sites.a]\nregion = "r"\ncidr = "10.0.0.0/16"\nsubnet = 2\n')
+    assert main(["lint", "-c", str(f)]) == 2
+    assert "did you mean 'subnets'?" in capsys.readouterr().out
 
 
 def test_schema_command(capsys):
@@ -71,13 +75,6 @@ def test_agreement_in_reports(capsys):
     assert "Agreement: two sites (agreed by Pat, agent on 2026-01-01)" in capsys.readouterr().out
     data = json.loads(rep.to_json())
     assert data["format"] == 1 and data["agreement"]["summary"] == "two sites"
-
-
-def test_unknown_agreement_key_is_rejected():
-    import pytest
-    from cloudexpect.config import ConfigError
-    with pytest.raises(ConfigError):
-        parse({"agreement": {"sumary": "typo"}})
 
 
 def test_identical_results_are_merged(capsys):

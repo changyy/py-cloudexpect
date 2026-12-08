@@ -104,3 +104,46 @@ SCHEMA: dict = {
         },
     },
 }
+
+
+def _resolve(schema: dict) -> dict:
+    if "$ref" in schema:
+        return SCHEMA["$defs"][schema["$ref"].split("/")[-1]]
+    return schema
+
+
+def _fits(data, schema: dict) -> bool:
+    t = schema.get("type")
+    return {"object": isinstance(data, dict), "array": isinstance(data, list),
+            "string": isinstance(data, str)}.get(t, True)
+
+
+def unknown_keys(data, schema: dict | None = None, path: str = "") -> list[tuple[str, list[str]]]:
+    """Keys in `data` that the schema doesn't define: [(dotted path, keys allowed there)].
+
+    A small walk over the parts of JSON Schema used above (objects, additionalProperties, items, oneOf,
+    $ref), so the parser needs no jsonschema dependency. Values are checked by the parser itself.
+    """
+    schema = _resolve(SCHEMA if schema is None else schema)
+    if "oneOf" in schema:
+        fitting = [alt for alt in map(_resolve, schema["oneOf"]) if _fits(data, alt)]
+        if not fitting:
+            return []          # a value of the wrong type: the parser reports it
+        options = [unknown_keys(data, alt, path) for alt in fitting]
+        return [] if any(not o for o in options) else min(options, key=len)
+    found: list[tuple[str, list[str]]] = []
+    if isinstance(data, dict) and schema.get("type") == "object":
+        props = schema.get("properties", {})
+        extra = schema.get("additionalProperties")
+        for k, v in data.items():
+            where = f"{path}.{k}" if path else k
+            if k in props:
+                found += unknown_keys(v, props[k], where)
+            elif isinstance(extra, dict):
+                found += unknown_keys(v, extra, where)
+            elif extra is False:
+                found.append((where, sorted(props)))
+    elif isinstance(data, list) and isinstance(schema.get("items"), dict):
+        for i, v in enumerate(data):
+            found += unknown_keys(v, schema["items"], f"{path}[{i}]")
+    return found

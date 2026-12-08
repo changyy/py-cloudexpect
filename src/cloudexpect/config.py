@@ -33,6 +33,7 @@
 """
 from __future__ import annotations
 
+import difflib
 import ipaddress
 import tomllib
 from dataclasses import dataclass, field
@@ -114,7 +115,22 @@ def load(path: str | Path) -> Config:
     return parse(raw, path)
 
 
+def _check_keys(raw: dict) -> None:
+    """Refuse keys the schema doesn't know: a typo must not turn into a check that silently never runs."""
+    from .schema import unknown_keys
+
+    problems = []
+    for where, allowed in unknown_keys(raw):
+        key = where.rsplit(".", 1)[-1].split("[")[0]
+        close = difflib.get_close_matches(key, allowed, n=1, cutoff=0.6)
+        problems.append(f"unknown key '{where}'" + (f" (did you mean '{close[0]}'?)" if close else
+                                                     f" (allowed here: {', '.join(allowed)})"))
+    if problems:
+        raise ConfigError("; ".join(problems) + ". See: cloudexpect schema")
+
+
 def parse(raw: dict, path: Path | None = None) -> Config:
+    _check_keys(raw)
     base = path.parent if path else Path(".")
     t = raw.get("target", {})
     provider = str(t.get("provider", "aws")).lower()
@@ -161,9 +177,6 @@ def parse(raw: dict, path: Path | None = None) -> Config:
     ag = raw.get("agreement", {})
     if ag and not isinstance(ag, dict):
         raise ConfigError("[agreement] must be a table")
-    unknown = set(ag) - {"summary", "agreed_by", "date", "reason", "ref"}
-    if unknown:
-        raise ConfigError(f"[agreement]: unknown keys {sorted(unknown)} (summary, agreed_by, date, reason, ref)")
     cfg.agreement = {k: (str(v) if k == "date" else v) for k, v in ag.items()}
     cfg.lint_known_keys = _list(raw.get("lint", {}).get("known_condition_keys"))
     cfg.lint_ignore = [str(x) for x in _list(raw.get("lint", {}).get("ignore"))]
