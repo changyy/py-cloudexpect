@@ -2,7 +2,7 @@
 
 Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
 
-## UNRELEASED (first release)
+## 1.20261209.1005747
 
 AWS only. For people and AI agents who agree on a cloud design, write it down as `expect.toml`, and want
 the cloud supervised against it.
