@@ -14,6 +14,8 @@
       Build exactly that plan (asks y/N), then check. Refuses if the agreement or the cloud changed.
   cloudexpect destroy -c expect.toml [--profile NAME] [--yes]
       Delete only what cloudexpect built for this agreement (tag ManagedBy=cloudexpect).
+  cloudexpect export terraform -c expect.toml [--out DIR]
+      The same network as Terraform (AWS provider): a one-way hand-over when it outgrows apply.
   cloudexpect schema
       JSON Schema of expect.toml (give it to an agent before it writes one).
   cloudexpect init [--example NAME] [--out expect.toml] [--list] [--agent claude|agents-md|all]
@@ -238,6 +240,23 @@ def cmd_perms(args, factory=None) -> Report:
     return perms.run(cfg, mapping, factory or boto3_factory)
 
 
+def cmd_export(args) -> int:
+    from .export import terraform
+
+    cfg = load(args.config)
+    out = Path(args.out)
+    target = out / "main.tf"
+    if target.exists() and not args.force:
+        print(f"cloudexpect export: {target} exists (use --force to overwrite)", file=sys.stderr)
+        return 2
+    out.mkdir(parents=True, exist_ok=True)
+    target.write_text(terraform.render(cfg))
+    print(f"wrote {target}. Terraform owns what it builds (tag ManagedBy=terraform); cloudexpect apply/destroy\n"
+          f"won't touch it, and `cloudexpect network -c {args.config}` still checks it.\n"
+          f"  cd {out} && terraform init && terraform plan")
+    return 0
+
+
 EXAMPLES = Path(__file__).parent / "examples"
 
 
@@ -364,6 +383,13 @@ def main(argv: list[str] | None = None) -> int:
     dp.add_argument("--yes", action="store_true", help="don't ask (only after the user agreed)")
     dp.add_argument("--json", action="store_true")
     dp.set_defaults(fn=cmd_destroy)
+
+    ep = sub.add_parser("export", help="write the agreement's network as Terraform (one-way hand-over)")
+    ep.add_argument("format", choices=["terraform"])
+    ep.add_argument("-c", "--config", required=True)
+    ep.add_argument("--out", default="terraform", help="directory for main.tf (default: ./terraform)")
+    ep.add_argument("--force", action="store_true")
+    ep.set_defaults(fn=cmd_export, raw=True)
 
     sp = sub.add_parser("schema", help="print the JSON Schema of the expectation file (for agents and editors)")
     sp.set_defaults(fn=cmd_schema, raw=True)

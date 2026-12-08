@@ -163,7 +163,21 @@ cloudexpect destroy -c expect.toml --profile my-build                   # asks y
   a private zone is about USD 0.50/month. Usage-based charges (data transfer, DNS queries) are named, not
   guessed. With `[target] max_monthly_usd`, a plan above the cap is refused, so there is nothing to apply.
 
-### 5. The expectation file
+### 5. Hand it over to Terraform
+
+```bash
+cloudexpect export terraform -c expect.toml --out terraform/
+cd terraform && terraform init && terraform plan
+```
+
+This writes the same network `apply` would build as Terraform (AWS provider): one provider per region,
+the subnets spread over availability zones, and the security group rules, peering, routes and private zone
+from the agreement. It's for when a design outgrows what cloudexpect builds. It's one-way: what Terraform
+builds is tagged `ManagedBy=terraform`, so cloudexpect's apply and destroy never touch it, and
+`cloudexpect network` still checks it. Checked with `terraform fmt -check` and `validate`; a read-only
+`terraform plan` lists the same resources as `cloudexpect plan`.
+
+### 6. The expectation file
 
 Start from an example, or give an agent the schema first:
 
@@ -229,7 +243,7 @@ together with a file holding AWS's default `FullAWSAccess` SCP (allow `*`), and 
 
 A complete example: [`examples/`](./examples).
 
-### 6. Is the deployed policy the one in your files? (read-only)
+### 7. Is the deployed policy the one in your files? (read-only)
 
 ```bash
 cloudexpect perms -c expect.toml --as readonly=my-readonly --as build=my-build
@@ -247,7 +261,7 @@ It needs, on the identity's own role: `iam:ListRolePolicies`, `iam:GetRolePolicy
 `iam:ListAttachedRolePolicies` (plus `iam:GetPolicy` and `iam:GetPolicyVersion` if managed policies are
 attached). Without them it says which action was refused.
 
-### 7. Leftovers (read-only)
+### 8. Leftovers (read-only)
 
 ```bash
 cloudexpect leftovers -c expect.toml --profile my-readonly
@@ -261,7 +275,7 @@ Anything carrying the agreement's tags that the agreement doesn't describe, per 
 
 It needs `tag:GetResources` (the Resource Groups Tagging API), which only sees resources that carry tags.
 
-### 8. In scripts, CI and agents
+### 9. In scripts, CI and agents
 
 ```bash
 cloudexpect network -c expect.toml; case $? in
@@ -307,7 +321,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 |------|-----|
 | `schema`, `init`, `init --agent claude\|agents-md\|all`, `[agreement]`, refusals that name the action and the layer | ✅ |
 | Tried by fresh agents given only the skill: they wrote the design, planned, and stopped for the user's yes | ✅ |
-| `export terraform`: hand a design that outgrew the network list over to Terraform | ⬜ |
+| `export terraform`: hand a design that outgrew the network list over to Terraform (AWS provider) | ✅ |
 | An MCP server: schema / check / plan, with apply behind a confirmation | ⬜ |
 
 What stays shared across providers: the shape of the expectation file, `PASS / TODO / FAIL / ERROR`,
