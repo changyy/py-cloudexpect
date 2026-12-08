@@ -44,6 +44,7 @@ the cloud supervised against it.
   allowing it). When nothing allows it, the hint mentions a deployed policy copy older than its file.
 - Identical results are merged and counted (`(×2)`).
 - `TODO` names the next step.
+- `lint -c` on a file without `[permissions.*]` says there is nothing to lint (exit 0), not an error.
 - `--json` carries `"format": 1`.
 - **Unknown keys in `expect.toml` are refused** (exit 2), with the nearest known key:
   `unknown key 'network.sites.a.subnet' (did you mean 'subnets'?)`. Before this, a typo meant a check that

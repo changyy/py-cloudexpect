@@ -11,8 +11,8 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
 2. **Agree, then write.** Discuss the design with the user. Write it in `{expect}`, and keep
    `[agreement]` true: `summary`, `agreed_by`, `date`, `reason`. When the design changes, change both,
    so `git diff {expect}` shows what was agreed.
-3. **Check, read-only:** `cloudexpect network -c {expect} --profile <read-only profile>`. Policies, offline:
-   `cloudexpect lint -c {expect}`.
+3. **Check, read-only:** `cloudexpect network -c {expect} --profile <read-only profile>`. Only if the file has
+   `[permissions.*]`: `cloudexpect lint -c {expect}` (policies, offline).
 4. **Report** each result as it is:
 
    | Exit | Meaning | What you do |

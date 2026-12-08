@@ -67,7 +67,11 @@ def cmd_lint(args) -> Report:
         if f.resolve() not in [x.resolve() for x in files]:   # each file once, however often it is named
             files.append(f)
     if not files:
-        rep.add(Status.ERROR, "usage", "no policy files given (pass files, or -c with [permissions.*])")
+        if cfg:
+            rep.add(Status.PASS, "lint", "nothing to lint: the expectation file has no [permissions.*]",
+                    "Add [permissions.<name>] (files, allow, deny) to check policies offline.")
+        else:
+            rep.add(Status.ERROR, "usage", "no policy files given (pass files, or -c with [permissions.*])")
         return rep
     for f in files:
         name = _display(f)

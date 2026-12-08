@@ -118,3 +118,12 @@ def test_each_file_once_and_ignore_by_rule_and_glob(tmp_path, capsys, monkeypatc
     assert "allows every action" not in capsys.readouterr().out
     main(["lint", str(pol / "full-access.json"), "--ignore", "CE105"])
     assert "allows every action" not in capsys.readouterr().out
+
+
+def test_lint_with_a_file_without_permissions_has_nothing_to_do(tmp_path, capsys):
+    """Found by an agent evaluation: `lint -c` on a network-only file used to end in ERROR (exit 2)."""
+    cfg = tmp_path / "expect.toml"
+    cfg.write_text('[network.sites.a]\nregion = "r"\ncidr = "10.0.0.0/16"\n')
+    assert main(["lint", "-c", str(cfg)]) == 0
+    assert "nothing to lint" in capsys.readouterr().out
+    assert main(["lint"]) == 2                              # no file and no config: still a usage error
