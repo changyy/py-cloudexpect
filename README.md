@@ -38,8 +38,9 @@ with a build identity and a person's yes.
 | 7 | Refuses the wrong account | `[target] account` stops the check if the credentials point elsewhere |
 | 8 | Made for agents | `cloudexpect schema` (JSON Schema of `expect.toml`), `cloudexpect init` (start from an example), refusals that name the missing action and the layer that refused |
 | 9 | Builds simple networks too | `plan` (read-only) → `apply` (only the plan shown, asks y/N) → `destroy` (only what it built, by tag) |
-| 10 | Finds leftovers | `leftovers`: what carries the agreement's tags but isn't described by it |
-| 11 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
+| 10 | Catches policies that drifted | `perms`: the policy deployed for an identity against your files, and may / may not on the deployed copy |
+| 11 | Finds leftovers | `leftovers`: what carries the agreement's tags but isn't described by it |
+| 12 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
 
 ---
 
@@ -224,7 +225,25 @@ together with a file holding AWS's default `FullAWSAccess` SCP (allow `*`), and 
 
 A complete example: [`examples/`](./examples).
 
-### 6. Leftovers (read-only)
+### 6. Is the deployed policy the one in your files? (read-only)
+
+```bash
+cloudexpect perms -c expect.toml --as readonly=my-readonly --as build=my-build
+```
+
+For each `[permissions.NAME]`, as the identity of the given profile (an assumed role, e.g. an IAM Identity
+Center permission set):
+- **Drift:** the role's deployed inline policy against the `files`, statement by statement (by Sid).
+  Missing, extra and changed statements are reported, with the actions added or removed. This catches a
+  policy pasted into a console that is older than its file.
+- **Live may / may not:** `allow` and `deny` evaluated against the **deployed** statements (inline and
+  attached managed policies), where `lint -c` evaluates the files.
+
+It needs, on the identity's own role: `iam:ListRolePolicies`, `iam:GetRolePolicy` and
+`iam:ListAttachedRolePolicies` (plus `iam:GetPolicy` and `iam:GetPolicyVersion` if managed policies are
+attached). Without them it says which action was refused.
+
+### 7. Leftovers (read-only)
 
 ```bash
 cloudexpect leftovers -c expect.toml --profile my-readonly
@@ -238,7 +257,7 @@ Anything carrying the agreement's tags that the agreement doesn't describe, per 
 
 It needs `tag:GetResources` (the Resource Groups Tagging API), which only sees resources that carry tags.
 
-### 7. In scripts, CI and agents
+### 8. In scripts, CI and agents
 
 ```bash
 cloudexpect network -c expect.toml; case $? in
@@ -275,7 +294,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Plan, apply, destroy (network only) | ✅ VPC, subnets, IGW, routes, security group; peering and private zone between sites | ⬜ |
 | Plan with a cost estimate | ⬜ | ⬜ |
 | Guard rails for apply | ✅ account pinned, allowed regions, `ExpiresAt` tag · ⬜ monthly cost cap | ⬜ |
-| Permissions (live) | ⬜ dry-run expectations per identity | ⬜ `testIamPermissions` |
+| Permissions (live) | ✅ deployed policy vs files (drift), may / may not on the deployed copy | ⬜ `testIamPermissions` |
 | Leftovers | ✅ tagging API: stray network resources FAIL, other tagged resources WARN | ⬜ labels |
 | Cost | ⬜ Cost Explorer by tag | ⬜ billing export |
 | Partitions | ✅ `aws` · ⬜ `aws-cn`, `aws-us-gov` | n/a |

@@ -4,6 +4,8 @@
       Offline: lint policy documents; with -c also check [permissions.*] expectations.
   cloudexpect network -c expect.toml [--profile NAME] [--json]
       Read-only: is the network as agreed?
+  cloudexpect perms -c expect.toml --as NAME=PROFILE [--as ...] [--json]
+      Read-only: the policy deployed for each identity vs your files (drift), and may / may not, live.
   cloudexpect leftovers -c expect.toml [--profile NAME] [--json]
       Read-only: resources carrying the agreement's tags that it doesn't describe (strays, things that cost).
   cloudexpect plan -c expect.toml [--profile NAME] [--out plan.json]
@@ -220,6 +222,22 @@ def cmd_leftovers(args, clients=None) -> Report:
     return leftovers.run(cfg, clients or boto3_factory(args.profile))
 
 
+def cmd_perms(args, factory=None) -> Report:
+    from .aws import boto3_factory
+    from .checks import perms
+
+    cfg = load(args.config)
+    mapping = {}
+    for item in args.as_ or []:
+        name, sep, profile = item.partition("=")
+        if not sep or not name or not profile:
+            rep = Report()
+            rep.add(Status.ERROR, "usage", f"--as expects NAME=PROFILE, got {item!r}")
+            return rep
+        mapping[name] = profile
+    return perms.run(cfg, mapping, factory or boto3_factory)
+
+
 EXAMPLES = Path(__file__).parent / "examples"
 
 
@@ -318,6 +336,13 @@ def main(argv: list[str] | None = None) -> int:
     lp2.add_argument("--profile", help="a read-only profile (needs tag:GetResources)")
     lp2.add_argument("--json", action="store_true")
     lp2.set_defaults(fn=cmd_leftovers)
+
+    pm = sub.add_parser("perms", help="read-only: is the deployed policy the one in your files; may / may not, live")
+    pm.add_argument("-c", "--config", required=True)
+    pm.add_argument("--as", dest="as_", action="append", metavar="NAME=PROFILE",
+                    help="check [permissions.NAME] as the identity of PROFILE (repeatable)")
+    pm.add_argument("--json", action="store_true")
+    pm.set_defaults(fn=cmd_perms)
 
     pp = sub.add_parser("plan", help="read-only: what would make the cloud match the agreement")
     pp.add_argument("-c", "--config", required=True)

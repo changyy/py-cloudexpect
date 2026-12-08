@@ -11,6 +11,11 @@ Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
 - `cloudexpect leftovers -c expect.toml`: what carries the agreement's tags but isn't described by it (the
   Resource Groups Tagging API, per region). A network resource outside the agreed VPCs is a FAIL; other
   tagged resources (instances, volumes, ...) are WARN. Read-only; needs `tag:GetResources`.
+- `cloudexpect perms -c expect.toml --as NAME=PROFILE ...`: for each identity, the role's deployed inline
+  policy against `[permissions.NAME] files`. Statements missing, extra or changed are reported by Sid,
+  with the actions added or removed. `allow` / `deny` are evaluated against the deployed statements;
+  attached managed policies are listed and evaluated. It catches a console copy older than its file.
+  Read-only; needs iam:ListRolePolicies / GetRolePolicy / ListAttachedRolePolicies on its own role.
 
 ## 1.20261209.1005747
 

@@ -12,7 +12,12 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
    `[agreement]` true: `summary`, `agreed_by`, `date`, `reason`. When the design changes, change both,
    so `git diff {expect}` shows what was agreed.
 3. **Check, read-only:** `cloudexpect network -c {expect} --profile <read-only profile>`. Only if the file has
-   `[permissions.*]`: `cloudexpect lint -c {expect}` (policies, offline).
+   `[permissions.*]`:
+   - `cloudexpect lint -c {expect}` (the policy files, offline);
+   - `cloudexpect perms -c {expect} --as NAME=PROFILE` (what is deployed for that identity, against the files).
+
+   `cloudexpect leftovers -c {expect} --profile <read-only profile>` shows tagged resources the agreement
+   doesn't describe.
 4. **Report** each result as it is:
 
    | Exit | Meaning | What you do |
