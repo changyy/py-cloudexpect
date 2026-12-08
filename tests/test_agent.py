@@ -83,3 +83,39 @@ def test_identical_results_are_merged(capsys):
         rep.add(Status.ERROR, "aws.denied", "same", "hint", "here")
     rep.render()
     assert len(rep.results) == 1 and "(×3)" in capsys.readouterr().out
+
+
+def test_init_agent_claude_writes_a_skill_and_keeps_an_existing_expect(tmp_path, capsys):
+    out = tmp_path / "infra.toml"
+    out.write_text("# mine\n")
+    assert main(["init", "--out", str(out), "--agent", "claude"]) == 0
+    assert out.read_text() == "# mine\n"                                   # kept
+    skill = (tmp_path / ".claude/skills/cloudexpect/SKILL.md").read_text()
+    assert skill.startswith("---\nname: cloudexpect\ndescription: ")
+    assert "infra.toml" in skill and "{expect}" not in skill
+    assert "Drift is never fixed silently" in skill and "--yes" in skill
+    skill_path = tmp_path / ".claude/skills/cloudexpect/SKILL.md"
+    skill_path.write_text("edited")
+    main(["init", "--out", str(out), "--agent", "claude"])
+    assert skill_path.read_text() == "edited"                             # not overwritten without --force
+    assert "kept" in capsys.readouterr().out
+
+
+def test_init_agents_md_adds_one_section_and_replaces_it_with_force(tmp_path):
+    out = tmp_path / "expect.toml"
+    agents = tmp_path / "AGENTS.md"
+    agents.write_text("# Project rules\n\nBe nice.\n")
+    assert main(["init", "--out", str(out), "--agent", "agents-md"]) == 0
+    main(["init", "--out", str(out), "--agent", "agents-md"])                # again: not added twice
+    text = agents.read_text()
+    assert text.startswith("# Project rules\n\nBe nice.\n") and text.count("<!-- cloudexpect:start -->") == 1
+    agents.write_text(text.replace("Working with cloudexpect", "OLD") + "\n# After\n")
+    main(["init", "--out", str(out), "--agent", "agents-md", "--force"])
+    text = agents.read_text()
+    assert "OLD" not in text and "Working with cloudexpect" in text and text.rstrip().endswith("# After")
+    assert text.count("<!-- cloudexpect:start -->") == 1
+
+
+def test_init_agent_all(tmp_path):
+    assert main(["init", "--out", str(tmp_path / "expect.toml"), "--agent", "all"]) == 0
+    assert (tmp_path / ".claude/skills/cloudexpect/SKILL.md").exists() and (tmp_path / "AGENTS.md").exists()

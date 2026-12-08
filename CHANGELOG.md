@@ -8,6 +8,11 @@ For agents, and for supervising an agreed design.
 
 - `cloudexpect schema`: the JSON Schema of `expect.toml`, so an agent writes a valid file in one go.
 - `cloudexpect init [--example NAME] [--out FILE] [--list]`: start from an example (`two-region-peering`).
+- `cloudexpect init --agent claude|agents-md|all`: also write the rules for an AI agent, as a Claude Code
+  skill (`.claude/skills/cloudexpect/SKILL.md`) and/or a marked section in `AGENTS.md`, from one template.
+  The rules: schema first; agree before writing; check read-only; report as is; no silent fixes; no `--yes`
+  without the user's agreement. Existing files are kept unless `--force`; an existing `expect.toml` is
+  kept when `--agent` is given.
 - `[agreement]` in `expect.toml` (summary, agreed_by, date, reason, ref): the conclusion the file records.
   It heads every report and the `--json` output. Unknown keys are refused.
 - Refusals say what and where: the action (`route53:ListHostedZonesByVPC`) and the layer that refused

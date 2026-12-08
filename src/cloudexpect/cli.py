@@ -6,8 +6,8 @@
       Read-only: is the network as agreed?
   cloudexpect schema
       JSON Schema of expect.toml (give it to an agent before it writes one).
-  cloudexpect init [--example NAME] [--out expect.toml] [--list]
-      Start from an example.
+  cloudexpect init [--example NAME] [--out expect.toml] [--list] [--agent claude|agents-md|all]
+      Start from an example; with --agent, also the rules for an AI agent.
 
 Exit codes: 0 as expected, 3 not there yet, 1 differs, 2 could not check.
 """
@@ -96,6 +96,46 @@ def cmd_schema(args) -> int:
     return 0
 
 
+AGENTS = Path(__file__).parent / "agents"
+MARK_START, MARK_END = "<!-- cloudexpect:start -->", "<!-- cloudexpect:end -->"
+SKILL_HEAD = """---
+name: cloudexpect
+description: Supervise the cloud against {expect}, the cloud design agreed with the user, using cloudexpect. Write or update the agreement, check the cloud read-only, report PASS / TODO / FAIL / ERROR. Use when the user talks about the cloud network design, checking or verifying the cloud, drift, or {expect}.
+---
+
+"""
+
+
+def _rules(expect: str) -> str:
+    return (AGENTS / "rules.md").read_text().replace("{expect}", expect)
+
+
+def _write_agent(kind: str, root: Path, expect: str, force: bool) -> str:
+    return _write_agent_file(kind, root, expect, force).replace(str(root) + os.sep, "")
+
+
+def _write_agent_file(kind: str, root: Path, expect: str, force: bool) -> str:
+    if kind == "claude":
+        f = root / ".claude" / "skills" / "cloudexpect" / "SKILL.md"
+        if f.exists() and not force:
+            return f"kept {f} (exists; --force to overwrite)"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(SKILL_HEAD.replace("{expect}", expect) + _rules(expect))
+        return f"wrote {f}"
+    f = root / "AGENTS.md"
+    section = f"{MARK_START}\n{_rules(expect)}{MARK_END}\n"
+    old = f.read_text() if f.exists() else ""
+    if MARK_START in old:
+        if not force:
+            return f"kept the cloudexpect section of {f} (--force to replace it)"
+        head, rest = old.split(MARK_START, 1)
+        tail = rest.split(MARK_END, 1)[1] if MARK_END in rest else ""
+        f.write_text(head + section + tail.lstrip("\n"))
+        return f"replaced the cloudexpect section of {f}"
+    f.write_text(old + ("\n" if old and not old.endswith("\n\n") else "") + section)
+    return f"{'added a cloudexpect section to' if old else 'wrote'} {f}"
+
+
 def cmd_init(args) -> int:
     names = sorted(p.stem for p in EXAMPLES.glob("*.toml"))
     if args.list:
@@ -106,11 +146,17 @@ def cmd_init(args) -> int:
         return 2
     out = Path(args.out)
     if out.exists() and not args.force:
-        print(f"cloudexpect init: {out} exists (use --force to overwrite)", file=sys.stderr)
-        return 2
-    out.write_text((EXAMPLES / f"{args.example}.toml").read_text())
-    print(f"wrote {out} (example {args.example}). Edit account, regions, CIDRs, tags and [agreement]; then:\n"
-          f"  cloudexpect network -c {out} --profile <read-only profile>")
+        if not args.agent:
+            print(f"cloudexpect init: {out} exists (use --force to overwrite)", file=sys.stderr)
+            return 2
+        print(f"kept {out} (exists)")
+    else:
+        out.write_text((EXAMPLES / f"{args.example}.toml").read_text())
+        print(f"wrote {out} (example {args.example}). Edit account, regions, CIDRs, tags and [agreement].")
+    kinds = {"claude": ["claude"], "agents-md": ["agents-md"], "all": ["claude", "agents-md"]}.get(args.agent or "", [])
+    for kind in kinds:
+        print(_write_agent(kind, out.resolve().parent, out.name, args.force))
+    print(f"Then: cloudexpect network -c {out} --profile <read-only profile>")
     return 0
 
 
@@ -141,6 +187,9 @@ def main(argv: list[str] | None = None) -> int:
     ip.add_argument("--out", default="expect.toml")
     ip.add_argument("--force", action="store_true")
     ip.add_argument("--list", action="store_true", help="list the examples")
+    ip.add_argument("--agent", choices=["claude", "agents-md", "all"],
+                    help="also write the rules for an AI agent: a Claude Code skill (.claude/skills/cloudexpect/"
+                         "SKILL.md), a section in AGENTS.md, or both. An existing expect.toml is kept")
     ip.set_defaults(fn=cmd_init, raw=True)
 
     args = ap.parse_args(argv)

@@ -135,9 +135,21 @@ Routes are checked in every route table in use, including the main table when a 
 Start from an example, or give an agent the schema first:
 
 ```bash
-cloudexpect init --out expect.toml          # --list for the examples
+cloudexpect init --out expect.toml                  # --list for the examples
+cloudexpect init --out expect.toml --agent all      # + the rules for an AI agent (see below)
 cloudexpect schema > expect.schema.json
 ```
+
+`--agent claude` writes a Claude Code skill (`.claude/skills/cloudexpect/SKILL.md`). `--agent agents-md`
+adds a section to `AGENTS.md`, which other agents read; an existing file is kept, and the section goes
+between markers. `--agent all` does both. The rules:
+- learn the format from `cloudexpect schema`;
+- agree on the design with the user before writing it, and keep `[agreement]` true;
+- check with a read-only identity only;
+- report TODO / FAIL / ERROR as they are;
+- never fix drift silently, and never pass `--yes` without the user's agreement in the conversation.
+
+An existing `expect.toml` or skill is kept unless `--force`.
 
 
 ```toml
