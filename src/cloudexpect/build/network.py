@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field
 
 from ..aws import classify, error_code, explain_denied, short
 from ..checks.network import _rule_matches
-from ..config import Config, ConfigError, Ingress, Site
+from ..config import Config, ConfigError, Ingress, Site, expired
 from ..result import Report, Status
 
 MANAGED = ("ManagedBy", "cloudexpect")
@@ -51,7 +51,8 @@ class Conflict(Exception):
 # ---------------------------------------------------------------- helpers
 
 def _tags(cfg: Config, name: str) -> list[dict]:
-    return [{"Key": k, "Value": v} for k, v in {**cfg.tags, MANAGED[0]: MANAGED[1], "Name": name}.items()]
+    extra = {"ExpiresAt": cfg.expires} if cfg.expires else {}
+    return [{"Key": k, "Value": v} for k, v in {**cfg.tags, MANAGED[0]: MANAGED[1], **extra, "Name": name}.items()]
 
 
 def _spec(cfg: Config, rtype: str, name: str) -> list[dict]:
@@ -260,6 +261,9 @@ def plan(cfg: Config, clients) -> tuple[Report, list[Step]]:
         return rep, []
     if not _account_ok(rep, cfg, clients):
         return rep, []
+    if expired(cfg):
+        rep.add(Status.WARN, "agreement.expired", f"the agreement expired on {cfg.expires}",
+                "Extend [target] expires if it's still wanted, or `cloudexpect destroy` what was built.", "agreement")
     all_steps: list[Step] = []
     observed: dict[str, dict] = {}
     blocked: set[str] = set()

@@ -6,7 +6,7 @@ TODO = not built yet, FAIL = built but different, ERROR = could not check (sign-
 from __future__ import annotations
 
 from ..aws import classify, explain_denied, short
-from ..config import Config, Ingress, Site
+from ..config import Config, Ingress, Site, expired
 from ..result import Report, Status
 
 SIGN_IN_HINT = "Sign in first (e.g. aws sso login --profile <profile>), then run again"
@@ -153,6 +153,9 @@ def run(cfg: Config, clients) -> Report:
                     "Use the profile of the expected account", "identity")
             return rep
         rep.add(Status.PASS, "aws.identity", f"{ident.get('Arn')}", where="identity")
+        if expired(cfg):
+            rep.add(Status.WARN, "agreement.expired", f"the agreement expired on {cfg.expires}",
+                    "Extend [target] expires if it's still wanted, or tear down what was built.", "identity")
 
         found = {name: _check_site(rep, cfg, site, clients("ec2", site.region)) for name, site in cfg.sites.items()}
 

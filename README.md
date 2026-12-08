@@ -193,6 +193,8 @@ reason    = "Rehearse the network before production"
 provider = "aws"                         # default; only "aws" is implemented so far
 account  = "111111111111"                # refuse to check any other account
 tags     = { Project = "demo", Env = "lab" }
+regions  = ["ap-southeast-5", "ap-northeast-3"]   # optional: sites only in these regions
+expires  = 2026-12-31                    # optional: ExpiresAt on what apply builds; warnings after it
 
 [network.sites.a]
 region  = "ap-southeast-5"
@@ -257,7 +259,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Network check | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
 | Plan, apply, destroy (network only) | ✅ VPC, subnets, IGW, routes, security group; peering and private zone between sites | ⬜ |
 | Plan with a cost estimate | ⬜ | ⬜ |
-| Guard rails for apply | ✅ account pinned · ⬜ allowed regions, monthly cost cap, `ExpiresAt` tag | ⬜ |
+| Guard rails for apply | ✅ account pinned, allowed regions, `ExpiresAt` tag · ⬜ monthly cost cap | ⬜ |
 | Permissions (live) | ⬜ dry-run expectations per identity | ⬜ `testIamPermissions` |
 | Leftovers, cost | ⬜ tagging API, Cost Explorer | ⬜ labels, billing export |
 | Partitions | ✅ `aws` · ⬜ `aws-cn`, `aws-us-gov` | n/a |

@@ -37,6 +37,8 @@ SCHEMA: dict = {
                 "partition": {"enum": ["aws", "aws-cn", "aws-us-gov"], "default": "aws"},
                 "tags": {"type": "object", "additionalProperties": {"type": "string"},
                          "description": "tags every resource of this design carries; used to find them"},
+                "regions": {**_STR_LIST, "description": "guard rail: sites may only be in these regions"},
+                "expires": {"type": "string", "description": "YYYY-MM-DD: apply tags ExpiresAt; check and plan warn after it"},
             },
         },
         "network": {

@@ -211,3 +211,26 @@ def test_a_lost_route_through_the_peering_is_planned_back(tmp_path):
     rep = plan(cfg, out, cloud)
     assert steps(rep) == ["+ create route (destination=10.110.0.0/16, via=peering)"]
     assert apply(out, cloud).exit_code == 0
+
+
+def test_guard_rail_regions_refuses_a_site_elsewhere(tmp_path):
+    from cloudexpect.config import ConfigError, load
+    cfg = tmp_path / "e.toml"
+    cfg.write_text(AGREEMENT.replace('[target]', '[target]\nregions = ["r-b"]'))
+    with pytest.raises(ConfigError, match=r"outside \[target\] regions"):
+        load(cfg)
+    from cloudexpect.cli import main
+    assert main(["plan", "-c", str(cfg)]) == 2
+
+
+def test_expires_tags_what_is_built_and_warns_after_the_date(tmp_path):
+    cfg, out, cloud = tmp_path / "e.toml", tmp_path / "p.json", Cloud()
+    cfg.write_text(AGREEMENT.replace('[target]', '[target]\nexpires = 2099-01-01'))
+    plan(cfg, out, cloud), apply(out, cloud)
+    vpc = next(iter(cloud("ec2", "r-a").vpcs.values()))
+    assert {"Key": "ExpiresAt", "Value": "2099-01-01"} in vpc["Tags"]
+    assert plan(cfg, out, cloud).exit_code == 0                        # the tag doesn't count as drift
+    cfg.write_text(AGREEMENT.replace('[target]', '[target]\nexpires = 2000-01-01'))
+    rep = plan(cfg, out, cloud)
+    assert any(r.check == "agreement.expired" and r.status is Status.WARN for r in rep.results)
+    destroy(cfg, cloud)
