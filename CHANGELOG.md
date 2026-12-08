@@ -8,6 +8,9 @@ Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
   - `regions = [...]`: a site outside these regions is refused when the file is loaded (exit 2).
   - `expires = YYYY-MM-DD`: apply tags everything it builds `ExpiresAt`; after the date, check and plan
     warn (extend it, or destroy).
+  - `max_monthly_usd = N`: a plan whose estimate is above N is refused (exit 1, no plan saved).
+- `plan` shows the estimated monthly cost of the agreement from AWS list prices: the fixed part, and
+  usage-based charges (data transfer, DNS queries) named, not guessed.
 - `cloudexpect leftovers -c expect.toml`: what carries the agreement's tags but isn't described by it (the
   Resource Groups Tagging API, per region). A network resource outside the agreed VPCs is a FAIL; other
   tagged resources (instances, volumes, ...) are WARN. Read-only; needs `tag:GetResources`.

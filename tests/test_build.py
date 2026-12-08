@@ -267,3 +267,18 @@ def test_leftovers_without_the_tagging_permission_says_which(tmp_path):
     cloud.tagging_denied = True
     rep = leftovers(cfg, cloud)
     assert rep.exit_code == 2 and any("tag:GetResources refused" in x.message for x in rep.results)
+
+
+def test_plan_shows_the_estimate_and_the_cap_refuses(tmp_path):
+    cfg, out, cloud = tmp_path / "e.toml", tmp_path / "p.json", Cloud()
+    cfg.write_text(TWO_SITES)
+    rep = plan(cfg, out, cloud)
+    cost = next(r for r in rep.results if r.check == "plan.cost")
+    assert "USD 0.50/month" in cost.message and "per GB" in cost.hint and "an estimate, not a bill" in cost.hint
+    cfg.write_text(TWO_SITES.replace("[target]", "[target]\nmax_monthly_usd = 0.10"))
+    out.unlink()
+    rep = plan(cfg, out, cloud)
+    assert rep.exit_code == 1 and any(r.check == "plan.cost-cap" for r in rep.results)
+    assert not out.exists()                                            # no plan saved, so nothing to apply
+    cfg.write_text(AGREEMENT.replace("[target]", "[target]\nmax_monthly_usd = 0"))   # one site, no zone: USD 0
+    assert plan(cfg, out, cloud).exit_code == 3

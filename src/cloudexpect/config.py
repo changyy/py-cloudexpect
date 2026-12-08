@@ -10,6 +10,7 @@
     provider  = "aws"                   # default; the only one implemented so far (GCP planned)
     regions   = ["ap-southeast-5", "ap-northeast-3"]   # optional guard rail: sites only in these
     expires   = 2026-12-31              # optional: tag ExpiresAt on what apply builds; warn after it
+    max_monthly_usd = 5                 # optional: plan refuses when the estimate is above it
     account   = "111111111111"          # optional: refuse to check any other account
     partition = "aws"                   # aws | aws-cn | aws-us-gov
     tags      = { Project = "demo", Env = "lab" }
@@ -88,6 +89,7 @@ class Config:
     provider: str = "aws"
     allowed_regions: list[str] = field(default_factory=list)   # [target] regions: guard rail
     expires: str = ""                                          # [target] expires: YYYY-MM-DD
+    max_monthly_usd: float | None = None                       # [target] max_monthly_usd: cost cap for apply
     account: str | None = None
     partition: str = "aws"
     tags: dict[str, str] = field(default_factory=dict)
@@ -181,6 +183,11 @@ def parse(raw: dict, path: Path | None = None) -> Config:
 
     cfg.allowed_regions = [str(r) for r in _list(t.get("regions"))]
     cfg.expires = str(t["expires"]) if t.get("expires") else ""
+    if t.get("max_monthly_usd") is not None:
+        try:
+            cfg.max_monthly_usd = float(t["max_monthly_usd"])
+        except (TypeError, ValueError) as e:
+            raise ConfigError(f"[target] max_monthly_usd must be a number, got {t['max_monthly_usd']!r}") from e
     if cfg.expires:
         try:
             datetime.date.fromisoformat(cfg.expires)

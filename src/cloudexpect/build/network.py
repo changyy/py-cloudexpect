@@ -294,6 +294,7 @@ def plan(cfg: Config, clients) -> tuple[Report, list[Step]]:
         if not steps and not conflicts:
             rep.add(Status.PASS, "plan.site", "nothing to do: matches the agreement", where=where)
         all_steps += steps if not conflicts else []
+    _cost(rep, cfg)
     for p in cfg.peerings:
         where = f"peering {p.a} <-> {p.b}"
         if blocked & {p.a, p.b}:
@@ -312,6 +313,19 @@ def plan(cfg: Config, clients) -> tuple[Report, list[Step]]:
             rep.add(Status.PASS, "plan.peering", "nothing to do: matches the agreement", where=where)
         all_steps += steps if not conflicts else []
     return rep, all_steps
+
+
+def _cost(rep: Report, cfg: Config) -> None:
+    from .cost import PRICES_AS_OF, estimate
+
+    total, lines, notes = estimate(cfg)
+    hint = "\n".join(lines + [f"+ {n}" for n in notes] + [f"(AWS list prices as of {PRICES_AS_OF}; an estimate, not a bill)"])
+    if cfg.max_monthly_usd is not None and total > cfg.max_monthly_usd:
+        rep.add(Status.FAIL, "plan.cost-cap", f"estimated USD {total:.2f}/month is above the cap of "
+                f"USD {cfg.max_monthly_usd:.2f} ([target] max_monthly_usd): not planned", hint, "cost")
+    else:
+        cap = f" (cap USD {cfg.max_monthly_usd:.2f})" if cfg.max_monthly_usd is not None else ""
+        rep.add(Status.PASS, "plan.cost", f"estimated cost of the agreement: USD {total:.2f}/month{cap}", hint, "cost")
 
 
 def _account_ok(rep: Report, cfg: Config, clients) -> bool:

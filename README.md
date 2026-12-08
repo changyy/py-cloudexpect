@@ -159,6 +159,9 @@ cloudexpect destroy -c expect.toml --profile my-build                   # asks y
 - **A person says yes.** Without a terminal it does nothing unless `--yes` is given. An agent passes
   `--yes` only after the user agreed to that plan.
 - A run stopped halfway is resumed by planning and applying again; `destroy` removes what was built so far.
+- **Cost:** `plan` shows an estimate from AWS list prices. Most network resources have no hourly charge;
+  a private zone is about USD 0.50/month. Usage-based charges (data transfer, DNS queries) are named, not
+  guessed. With `[target] max_monthly_usd`, a plan above the cap is refused, so there is nothing to apply.
 
 ### 5. The expectation file
 
@@ -197,6 +200,7 @@ account  = "111111111111"                # refuse to check any other account
 tags     = { Project = "demo", Env = "lab" }
 regions  = ["ap-southeast-5", "ap-northeast-3"]   # optional: sites only in these regions
 expires  = 2026-12-31                    # optional: ExpiresAt on what apply builds; warnings after it
+max_monthly_usd = 5                      # optional: plan refuses when its estimate is above this
 
 [network.sites.a]
 region  = "ap-southeast-5"
@@ -292,8 +296,8 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Policy lint | ✅ IAM / SCP documents | ⬜ IAM role bindings and org policies (a different model: roles on resources, not policy documents) |
 | Network check | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
 | Plan, apply, destroy (network only) | ✅ VPC, subnets, IGW, routes, security group; peering and private zone between sites | ⬜ |
-| Plan with a cost estimate | ⬜ | ⬜ |
-| Guard rails for apply | ✅ account pinned, allowed regions, `ExpiresAt` tag · ⬜ monthly cost cap | ⬜ |
+| Plan with a cost estimate | ✅ list prices; usage-based charges named | ⬜ |
+| Guard rails for apply | ✅ account pinned, allowed regions, `ExpiresAt` tag, monthly cost cap | ⬜ |
 | Permissions (live) | ✅ deployed policy vs files (drift), may / may not on the deployed copy | ⬜ `testIamPermissions` |
 | Leftovers | ✅ tagging API: stray network resources FAIL, other tagged resources WARN | ⬜ labels |
 | Cost | ⬜ Cost Explorer by tag | ⬜ billing export |
