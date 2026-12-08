@@ -144,7 +144,9 @@ cloudexpect destroy -c expect.toml --profile my-build                   # asks y
 - **Builds per site:** VPC, subnets (`/24`s carved from the site CIDR, spread over availability zones),
   internet gateway, a route table with the default route, a security group with exactly the agreed
   ingress (extra rules are revoked).
-- **Not built yet:** peering and private zones. `plan` says so; build them another way for now.
+- **Between sites:** VPC peering (created and accepted, active before routes are added), a route to the
+  other site in each route table, and a private hosted zone attached to both VPCs. `destroy` removes the
+  zone and the peering first.
 - **Apply runs only the plan that was shown.** It refuses if the expectation file or the cloud changed
   since. Plan again, look, apply.
 - **Ownership by tags, no state file.** Everything carries your `[target] tags` plus `ManagedBy=cloudexpect`.
@@ -251,7 +253,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Network | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
 | Permissions (live) | ⬜ dry-run expectations | ⬜ `testIamPermissions` |
 | Leftovers, cost | ⬜ tagging API, Cost Explorer | ⬜ labels, billing export |
-| Plan, apply (network only) | ✅ one site: VPC, subnets, IGW, routes, security group. ⬜ peering, private zone | ⬜ |
+| Plan, apply (network only) | ✅ VPC, subnets, IGW, routes, security group; peering and private zone between sites | ⬜ |
 
 What stays shared across providers: the shape of the expectation file, `PASS / TODO / FAIL / ERROR`,
 exit codes and `--json`.

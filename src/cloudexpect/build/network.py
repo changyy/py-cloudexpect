@@ -6,7 +6,8 @@ the default route, security group with exactly the agreed ingress rules.
 - **Ownership by tags:** everything created carries the project tags plus `ManagedBy=cloudexpect`. Only such
   resources are changed or deleted. A resource of the agreement that exists but isn't ours is a conflict:
   it's reported and never touched.
-- Not built here yet: peering and private zones (reported as notes; build them another way for now).
+- Between sites: VPC peering (created and accepted, routes both ways) and a private hosted zone
+  attached to both VPCs.
 """
 from __future__ import annotations
 
@@ -148,7 +149,7 @@ def observe(cfg: Config, site: Site, ec2) -> dict:
 
 # ---------------------------------------------------------------- plan
 
-def plan_site(cfg: Config, site: Site, obs: dict) -> tuple[list[Step], list[str]]:
+def plan_site(cfg: Config, site: Site, obs: dict, peered: bool = False) -> tuple[list[Step], list[str]]:
     """Steps that make this site match the agreement, and conflicts that block it."""
     steps: list[Step] = []
     conflicts: list[str] = []
@@ -168,10 +169,10 @@ def plan_site(cfg: Config, site: Site, obs: dict) -> tuple[list[Step], list[str]
             steps.append(Step("create", "subnet", s, {"cidr": cidr, "az": azs[i % len(azs)]}))
     if site.internet_gateway and not obs["igw"]:
         steps.append(Step("create", "internet_gateway", s, {}))
-    if site.internet_gateway:
+    if site.internet_gateway or peered:
         if not obs["rt"]:
             steps.append(Step("create", "route_table", s, {}))
-        if not obs["rt"] or "0.0.0.0/0" not in obs["rt"]["routes"]:
+        if site.internet_gateway and (not obs["rt"] or "0.0.0.0/0" not in obs["rt"]["routes"]):
             steps.append(Step("create", "route", s, {"destination": "0.0.0.0/0", "via": "internet_gateway"}))
         associated = obs["rt"]["subnets"] if obs["rt"] else set()
         for cidr in wanted:
@@ -196,6 +197,61 @@ def plan_site(cfg: Config, site: Site, obs: dict) -> tuple[list[Step], list[str]
     return steps, conflicts
 
 
+def _pcx_between(ec2, va: str, vb: str) -> dict | None:
+    for req, acc in ((va, vb), (vb, va)):
+        found = ec2.describe_vpc_peering_connections(Filters=[
+            {"Name": "requester-vpc-info.vpc-id", "Values": [req]}, {"Name": "accepter-vpc-info.vpc-id", "Values": [acc]},
+            {"Name": "status-code", "Values": ["pending-acceptance", "provisioning", "active"]}]).get("VpcPeeringConnections", [])
+        if found:
+            return found[0]
+    return None
+
+
+def _zone_of(r53, vpc_id: str, region: str, name: str) -> dict | None:
+    want = name.rstrip(".") + "."
+    for z in r53.list_hosted_zones_by_vpc(VPCId=vpc_id, VPCRegion=region).get("HostedZoneSummaries", []):
+        if z.get("Name") == want:
+            zid = z["HostedZoneId"].split("/")[-1]
+            tags = r53.list_tags_for_resource(ResourceType="hostedzone", ResourceId=zid).get("ResourceTagSet", {}).get("Tags", [])
+            return {"id": zid, "managed": {t["Key"]: t["Value"] for t in tags}.get(MANAGED[0]) == MANAGED[1]}
+    return None
+
+
+def plan_peering(cfg: Config, p, obs: dict, clients) -> tuple[list[Step], list[str]]:
+    a, b = cfg.sites[p.a], cfg.sites[p.b]
+    oa, ob = obs[p.a], obs[p.b]
+    steps: list[Step] = []
+    conflicts: list[str] = []
+    va, vb = (oa["vpc"] or {}).get("id"), (ob["vpc"] or {}).get("id")
+    pcx = _pcx_between(clients("ec2", a.region), va, vb) if va and vb else None
+    if pcx and not _managed(pcx):
+        return [], [f"peering {pcx['VpcPeeringConnectionId']} between the sites exists but isn't managed by cloudexpect"]
+    if not pcx:
+        steps.append(Step("create", "peering", p.a, {"between": f"{p.a}<->{p.b}"}))
+    pid = (pcx or {}).get("VpcPeeringConnectionId")
+    for site, o, other in ((a, oa, b), (b, ob, a)):
+        routes = (o["rt"] or {}).get("routes", set())
+        if not pid or other.cidr not in routes:
+            steps.append(Step("create", "route", site.name, {"destination": other.cidr, "via": "peering"}))
+    if p.private_zone:
+        r53 = clients("route53", a.region)
+        za = _zone_of(r53, va, a.region, p.private_zone) if va else None
+        zb = _zone_of(r53, vb, b.region, p.private_zone) if vb else None
+        for z, site in ((za, a), (zb, b)):
+            if z and not z["managed"]:
+                conflicts.append(f"private zone {p.private_zone} ({z['id']}) on {site.name} isn't managed by cloudexpect")
+        if conflicts:
+            return [], conflicts
+        if not za and not zb:
+            steps.append(Step("create", "private_zone", p.a, {"name": p.private_zone}))
+            steps.append(Step("associate", "private_zone", p.b, {"name": p.private_zone}))
+        elif za and not zb:
+            steps.append(Step("associate", "private_zone", p.b, {"name": p.private_zone}))
+        elif zb and not za:
+            steps.append(Step("associate", "private_zone", p.a, {"name": p.private_zone}))
+    return steps, conflicts
+
+
 def plan(cfg: Config, clients) -> tuple[Report, list[Step]]:
     rep = Report(agreement=cfg.agreement)
     if not cfg.tags:
@@ -205,19 +261,27 @@ def plan(cfg: Config, clients) -> tuple[Report, list[Step]]:
     if not _account_ok(rep, cfg, clients):
         return rep, []
     all_steps: list[Step] = []
+    observed: dict[str, dict] = {}
+    blocked: set[str] = set()
+    peered = {n for p in cfg.peerings for n in (p.a, p.b)}
     for site in cfg.sites.values():
         where = f"site {site.name} ({site.region})"
         try:
             obs = observe(cfg, site, clients("ec2", site.region))
-            steps, conflicts = plan_site(cfg, site, obs)
+            observed[site.name] = obs
+            steps, conflicts = plan_site(cfg, site, obs, site.name in peered)
         except Conflict as e:
             rep.add(Status.FAIL, "plan.conflict", str(e), where=where)
+            blocked.add(site.name)
             continue
         except ConfigError:
             raise
         except Exception as e:  # noqa: BLE001
             _report_error(rep, e, where, "read the current state")
+            blocked.add(site.name)
             continue
+        if conflicts:
+            blocked.add(site.name)
         for c in conflicts:
             rep.add(Status.FAIL, "plan.conflict", c, "Resolve it by hand (delete it, or tag it if it really is "
                     "this agreement's), then plan again.", where)
@@ -227,8 +291,22 @@ def plan(cfg: Config, clients) -> tuple[Report, list[Step]]:
             rep.add(Status.PASS, "plan.site", "nothing to do: matches the agreement", where=where)
         all_steps += steps if not conflicts else []
     for p in cfg.peerings:
-        rep.add(Status.WARN, "plan.unsupported", "peering" + (" and private zone" if p.private_zone else "") +
-                " are not built by apply yet: build them another way", where=f"peering {p.a} <-> {p.b}")
+        where = f"peering {p.a} <-> {p.b}"
+        if blocked & {p.a, p.b}:
+            rep.add(Status.FAIL, "plan.conflict", "not planned: a site of this peering is blocked (see above)", where=where)
+            continue
+        try:
+            steps, conflicts = plan_peering(cfg, p, observed, clients)
+        except Exception as e:  # noqa: BLE001
+            _report_error(rep, e, where, "read the current state")
+            continue
+        for c in conflicts:
+            rep.add(Status.FAIL, "plan.conflict", c, "Resolve it by hand, then plan again.", where)
+        for st in steps:
+            rep.add(Status.TODO, "plan.step", st.describe(), where=where)
+        if not steps and not conflicts:
+            rep.add(Status.PASS, "plan.peering", "nothing to do: matches the agreement", where=where)
+        all_steps += steps if not conflicts else []
     return rep, all_steps
 
 
@@ -273,11 +351,56 @@ def apply_steps(cfg: Config, steps: list[Step], clients, log) -> None:
         ctx[site.name] = {"vpc": (obs["vpc"] or {}).get("id"), "igw": (obs["igw"] or {}).get("id"),
                           "rt": (obs["rt"] or {}).get("id"), "sg": (obs["sg"] or {}).get("id"),
                           "subnets": {c: v["id"] for c, v in obs["subnets"].items()}}
+    links: dict[str, str] = {}      # site -> peering id
+    for p in cfg.peerings:
+        va, vb = ctx[p.a]["vpc"], ctx[p.b]["vpc"]
+        pcx = _pcx_between(clients("ec2", cfg.sites[p.a].region), va, vb) if va and vb else None
+        if pcx:
+            links[p.a] = links[p.b] = pcx["VpcPeeringConnectionId"]
     for st in steps:
         site = cfg.sites[st.site]
         ec2 = clients("ec2", site.region)
         c = ctx[st.site]
         d = st.detail
+        if (st.action, st.what) == ("create", "peering"):
+            p = next(p for p in cfg.peerings if p.a == st.site)
+            other = cfg.sites[p.b]
+            pid = ec2.create_vpc_peering_connection(
+                VpcId=c["vpc"], PeerVpcId=ctx[p.b]["vpc"], PeerRegion=other.region,
+                TagSpecifications=_spec(cfg, "vpc-peering-connection", _name(cfg, site, f"to-{p.b}"))
+            )["VpcPeeringConnection"]["VpcPeeringConnectionId"]
+            peer = clients("ec2", other.region)
+            _retry(peer.accept_vpc_peering_connection, VpcPeeringConnectionId=pid)
+            _retry(peer.create_tags, Resources=[pid], Tags=_tags(cfg, _name(cfg, site, f"to-{p.b}")))
+            _wait_active(ec2, pid)
+            links[p.a] = links[p.b] = pid
+            log(f"done: {st.describe()}  [{site.name}]")
+            continue
+        if (st.action, st.what) == ("create", "route") and d.get("via") == "peering":
+            _retry(ec2.create_route, RouteTableId=c["rt"], DestinationCidrBlock=d["destination"],
+                   VpcPeeringConnectionId=links[st.site])
+            log(f"done: {st.describe()}  [{site.name}]")
+            continue
+        if st.what == "private_zone":
+            r53 = clients("route53", site.region)
+            if st.action == "create":
+                zid = r53.create_hosted_zone(
+                    Name=d["name"], CallerReference=f"cloudexpect-{c['vpc']}-{d['name']}",
+                    VPC={"VPCRegion": site.region, "VPCId": c["vpc"]},
+                    HostedZoneConfig={"PrivateZone": True, "Comment": "Managed by cloudexpect"})["HostedZone"]["Id"].split("/")[-1]
+                r53.change_tags_for_resource(ResourceType="hostedzone", ResourceId=zid,
+                                             AddTags=_tags(cfg, d["name"]))
+                ctx.setdefault("_zones", {})[d["name"]] = zid
+            else:
+                zid = ctx.get("_zones", {}).get(d["name"])
+                if not zid:
+                    p = next(p for p in cfg.peerings if p.private_zone == d["name"])
+                    holder = p.a if p.b == st.site else p.b
+                    zid = _zone_of(r53, ctx[holder]["vpc"], cfg.sites[holder].region, d["name"])["id"]
+                _retry(r53.associate_vpc_with_hosted_zone, HostedZoneId=zid,
+                       VPC={"VPCRegion": site.region, "VPCId": c["vpc"]})
+            log(f"done: {st.describe()}  [{site.name}]")
+            continue
         if (st.action, st.what) == ("create", "vpc"):
             c["vpc"] = ec2.create_vpc(CidrBlock=d["cidr"], TagSpecifications=_spec(cfg, "vpc", _name(cfg, site, "vpc")))["Vpc"]["VpcId"]
             _retry(ec2.modify_vpc_attribute, VpcId=c["vpc"], EnableDnsHostnames={"Value": True})
@@ -310,12 +433,39 @@ def apply_steps(cfg: Config, steps: list[Step], clients, log) -> None:
         log(f"done: {st.describe()}  [{site.name}]")
 
 
+def _wait_active(ec2, pid: str) -> None:
+    for _ in range(30):
+        got = ec2.describe_vpc_peering_connections(VpcPeeringConnectionIds=[pid]).get("VpcPeeringConnections", [])
+        if got and got[0].get("Status", {}).get("Code") == "active":
+            return
+        SLEEP(2)
+    raise TimeoutError(f"peering {pid} did not become active")
+
+
 # ---------------------------------------------------------------- destroy
 
 def destroy_steps(cfg: Config, clients) -> list[Step]:
     """Everything of this agreement's sites that cloudexpect owns, in the order it can be deleted."""
     steps: list[Step] = []
     tagf = _project_filters(cfg) + [{"Name": f"tag:{MANAGED[0]}", "Values": [MANAGED[1]]}]
+    ours = {}
+    for site in cfg.sites.values():
+        for vpc in clients("ec2", site.region).describe_vpcs(Filters=tagf + [{"Name": "cidr", "Values": [site.cidr]}]).get("Vpcs", []):
+            ours[site.name] = vpc["VpcId"]
+    seen: set[str] = set()
+    for p in cfg.peerings:
+        if p.private_zone:
+            for n in (p.a, p.b):
+                if n in ours:
+                    z = _zone_of(clients("route53", cfg.sites[n].region), ours[n], cfg.sites[n].region, p.private_zone)
+                    if z and z["managed"] and z["id"] not in seen:
+                        seen.add(z["id"])
+                        steps.append(Step("delete", "private_zone", n, {"name": p.private_zone, "id": z["id"]}))
+        if p.a in ours and p.b in ours:
+            pcx = _pcx_between(clients("ec2", cfg.sites[p.a].region), ours[p.a], ours[p.b])
+            if pcx and _managed(pcx) and pcx["VpcPeeringConnectionId"] not in seen:
+                seen.add(pcx["VpcPeeringConnectionId"])
+                steps.append(Step("delete", "peering", p.a, {"id": pcx["VpcPeeringConnectionId"]}))
     for site in cfg.sites.values():
         ec2 = clients("ec2", site.region)
         for vpc in ec2.describe_vpcs(Filters=tagf + [{"Name": "cidr", "Values": [site.cidr]}]).get("Vpcs", []):
@@ -356,6 +506,10 @@ def run_destroy(cfg: Config, steps: list[Step], clients, log) -> None:
             _retry(ec2.delete_security_group, GroupId=d["id"])
         elif st.what == "vpc":
             _retry(ec2.delete_vpc, VpcId=d["id"])
+        elif st.what == "private_zone":
+            _retry(clients("route53", cfg.sites[st.site].region).delete_hosted_zone, Id=d["id"])
+        elif st.what == "peering":
+            _retry(ec2.delete_vpc_peering_connection, VpcPeeringConnectionId=d["id"])
         log(f"done: {st.describe()}  [{st.site}]")
 
 

@@ -74,8 +74,49 @@ class Region:
     def describe_security_group_rules(self, Filters=None):
         return {"SecurityGroupRules": [v for v in self.rules.values() if _match(v, Filters)]}
 
-    def describe_vpc_peering_connections(self, Filters=None):
-        return {"VpcPeeringConnections": []}
+    def describe_vpc_peering_connections(self, Filters=None, VpcPeeringConnectionIds=None):
+        out = []
+        for pc in self.cloud.peerings.values():
+            if self.name not in (pc["_ra"], pc["_rb"]):
+                continue
+            if VpcPeeringConnectionIds and pc["VpcPeeringConnectionId"] not in VpcPeeringConnectionIds:
+                continue
+            ok = True
+            for f in Filters or []:
+                v = {"requester-vpc-info.vpc-id": pc["RequesterVpcInfo"]["VpcId"],
+                     "accepter-vpc-info.vpc-id": pc["AccepterVpcInfo"]["VpcId"],
+                     "status-code": pc["Status"]["Code"]}.get(f["Name"])
+                if f["Name"].startswith("tag:"):
+                    v = {t["Key"]: t["Value"] for t in pc["Tags"]}.get(f["Name"][4:])
+                ok = ok and v in f["Values"]
+            if ok:
+                out.append(pc)
+        return {"VpcPeeringConnections": out}
+
+    def create_vpc_peering_connection(self, VpcId, PeerVpcId, PeerRegion, TagSpecifications=None):
+        self._hit("create_vpc_peering_connection")
+        pid = _id("pcx")
+        self.cloud.peerings[pid] = {"VpcPeeringConnectionId": pid, "_ra": self.name, "_rb": PeerRegion,
+                                    "RequesterVpcInfo": {"VpcId": VpcId}, "AccepterVpcInfo": {"VpcId": PeerVpcId},
+                                    "Status": {"Code": "pending-acceptance"},
+                                    "Tags": _tags(TagSpecifications, "vpc-peering-connection")}
+        return {"VpcPeeringConnection": {"VpcPeeringConnectionId": pid}}
+
+    def accept_vpc_peering_connection(self, VpcPeeringConnectionId):
+        pc = self.cloud.peerings.get(VpcPeeringConnectionId)
+        if not pc or pc["_rb"] != self.name:
+            raise ApiError("InvalidVpcPeeringConnectionID.NotFound")
+        pc["Status"]["Code"] = "active"
+
+    def create_tags(self, Resources, Tags):
+        for r in Resources:
+            if r in self.cloud.peerings:
+                have = {t["Key"]: t for t in self.cloud.peerings[r]["Tags"]}
+                have.update({t["Key"]: t for t in Tags})
+                self.cloud.peerings[r]["Tags"] = list(have.values())
+
+    def delete_vpc_peering_connection(self, VpcPeeringConnectionId):
+        del self.cloud.peerings[VpcPeeringConnectionId]
 
     # --- create
     def _hit(self, call):
@@ -121,8 +162,11 @@ class Region:
                          "Tags": _tags(TagSpecifications, "route-table")}
         return {"RouteTable": {"RouteTableId": rid}}
 
-    def create_route(self, RouteTableId, DestinationCidrBlock, GatewayId):
-        self.rts[RouteTableId]["Routes"].append({"DestinationCidrBlock": DestinationCidrBlock, "GatewayId": GatewayId})
+    def create_route(self, RouteTableId, DestinationCidrBlock, GatewayId=None, VpcPeeringConnectionId=None):
+        if VpcPeeringConnectionId and self.cloud.peerings[VpcPeeringConnectionId]["Status"]["Code"] != "active":
+            raise ApiError("InvalidParameterValue", "peering not active")
+        self.rts[RouteTableId]["Routes"].append({"DestinationCidrBlock": DestinationCidrBlock, "GatewayId": GatewayId,
+                                                 "VpcPeeringConnectionId": VpcPeeringConnectionId})
 
     def associate_route_table(self, RouteTableId, SubnetId):
         self.rts[RouteTableId]["Associations"].append({"SubnetId": SubnetId, "RouteTableAssociationId": _id("rtbassoc")})
@@ -180,13 +224,41 @@ class Region:
         busy = ([s for s in self.subnets.values() if s["VpcId"] == VpcId]
                 + [g for g in self.igws.values() if any(a["VpcId"] == VpcId for a in g["Attachments"])]
                 + [r for r in self.rts.values() if r["VpcId"] == VpcId and not any(a.get("Main") for a in r["Associations"])]
-                + [g for g in self.sgs.values() if g["VpcId"] == VpcId and g["GroupName"] != "default"])
+                + [g for g in self.sgs.values() if g["VpcId"] == VpcId and g["GroupName"] != "default"]
+                + [p for p in self.cloud.peerings.values() if VpcId in (p["RequesterVpcInfo"]["VpcId"], p["AccepterVpcInfo"]["VpcId"])])
         if busy:
             raise ApiError("DependencyViolation", f"{len(busy)} dependencies")
         del self.vpcs[VpcId]
         for t in (self.rts, self.sgs):
             for k in [k for k, v in t.items() if v.get("VpcId") == VpcId]:
                 del t[k]
+
+
+class Route53:
+    def __init__(self, cloud):
+        self.cloud = cloud
+        self.zones = {}
+
+    def create_hosted_zone(self, Name, CallerReference, VPC, HostedZoneConfig):
+        zid = f"Z{next(_ids):012d}"
+        self.zones[zid] = {"Name": Name.rstrip(".") + ".", "vpcs": {(VPC["VPCRegion"], VPC["VPCId"])}, "tags": {}}
+        return {"HostedZone": {"Id": f"/hostedzone/{zid}"}}
+
+    def change_tags_for_resource(self, ResourceType, ResourceId, AddTags):
+        self.zones[ResourceId]["tags"].update({t["Key"]: t["Value"] for t in AddTags})
+
+    def list_tags_for_resource(self, ResourceType, ResourceId):
+        return {"ResourceTagSet": {"Tags": [{"Key": k, "Value": v} for k, v in self.zones[ResourceId]["tags"].items()]}}
+
+    def associate_vpc_with_hosted_zone(self, HostedZoneId, VPC):
+        self.zones[HostedZoneId]["vpcs"].add((VPC["VPCRegion"], VPC["VPCId"]))
+
+    def list_hosted_zones_by_vpc(self, VPCId, VPCRegion):
+        return {"HostedZoneSummaries": [{"HostedZoneId": zid, "Name": z["Name"]} for zid, z in self.zones.items()
+                                        if (VPCRegion, VPCId) in z["vpcs"]]}
+
+    def delete_hosted_zone(self, Id):
+        del self.zones[Id]
 
 
 class STS:
@@ -203,11 +275,16 @@ class Cloud:
         self.regions = {}
         self.calls = []
         self.fail_after = None
+        self.peerings = {}
+        self.route53 = Route53(self)
 
     def __call__(self, service, region):
         if service == "sts":
             return STS(self.account)
+        if service == "route53":
+            return self.route53
         return self.regions.setdefault(region, Region(region, self))
 
     def count(self):
-        return sum(len(r.vpcs) + len(r.subnets) + len(r.igws) for r in self.regions.values())
+        return (sum(len(r.vpcs) + len(r.subnets) + len(r.igws) for r in self.regions.values())
+                + len(self.peerings) + len(self.route53.zones))

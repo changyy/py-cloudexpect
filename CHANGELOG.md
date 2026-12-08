@@ -31,7 +31,12 @@ For agents, and for supervising an agreed design.
   - check after apply;
   - a stopped run resumes with a new plan.
 
-  Peering and private zones are not built yet.
+  Between sites:
+  - VPC peering (created and accepted, active before routes are added);
+  - routes both ways;
+  - a private hosted zone attached to both VPCs.
+
+  destroy removes the zone and the peering before the VPCs.
 - **Unknown keys in `expect.toml` are refused** (exit 2), with the nearest known key:
   `unknown key 'network.sites.a.subnet' (did you mean 'subnets'?)`. Before this, a typo meant a check that
   silently never ran, so a report could say PASS for something it never checked. The schema

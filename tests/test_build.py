@@ -154,4 +154,60 @@ cidr = "10.111.0.0/16"
 between = ["a", "b"]
 ''')
     rep = cmd_plan(Namespace(config=str(cfg), profile=None, out=None, json=False), clients=Cloud())
-    assert any(r.status is Status.WARN and r.check == "plan.unsupported" for r in rep.results)
+    assert not any(r.check == "plan.unsupported" for r in rep.results)
+    assert any("create peering" in r.message for r in rep.results)
+
+
+TWO_SITES = AGREEMENT + '''
+[network.sites.b]
+region = "r-b"
+cidr = "10.111.0.0/16"
+subnets = 2
+ingress = [ { proto = "icmp", from = "@sites" }, { proto = "tcp", port = 22, from = "@sites" } ]
+
+[network.peering]
+between = ["a", "b"]
+private_zone = "lab.internal"
+'''
+
+
+def test_two_sites_with_peering_and_a_private_zone(tmp_path):
+    cfg, out, cloud = tmp_path / "e.toml", tmp_path / "p.json", Cloud()
+    cfg.write_text(TWO_SITES)
+    rep = plan(cfg, out, cloud)
+    got = steps(rep)
+    assert rep.exit_code == 3
+    assert "+ create peering (between=a<->b)" in got
+    assert "+ create route (destination=10.111.0.0/16, via=peering)" in got
+    assert "+ create route (destination=10.110.0.0/16, via=peering)" in got
+    assert "+ create private_zone (name=lab.internal)" in got and "+ associate private_zone (name=lab.internal)" in got
+    # rules admit both sites now: 2 protocols x 2 CIDRs per site
+    assert len([m for m in got if m.startswith("+ authorize ingress")]) == 8
+    after = apply(out, cloud)
+    assert after.exit_code == 0, [(r.status, r.message) for r in after.results]   # check: peering, routes, zone
+    assert plan(cfg, out, cloud).exit_code == 0
+    assert cloud.peerings and list(cloud.peerings.values())[0]["Status"]["Code"] == "active"
+    assert destroy(cfg, cloud).exit_code == 0 and cloud.count() == 0
+
+
+def test_a_peering_that_is_not_ours_is_a_conflict(tmp_path):
+    cfg, out, cloud = tmp_path / "e.toml", tmp_path / "p.json", Cloud()
+    cfg.write_text(TWO_SITES)
+    plan(cfg, out, cloud), apply(out, cloud)
+    pc = list(cloud.peerings.values())[0]
+    pc["Tags"] = [t for t in pc["Tags"] if t["Key"] != "ManagedBy"]          # as if someone else made it
+    rep = plan(cfg, out, cloud)
+    assert rep.exit_code == 1 and any("peering" in r.message and "isn't managed" in r.message for r in rep.results)
+    destroy(cfg, cloud)
+    assert len(cloud.peerings) == 1                     # not ours: left alone (and so are the VPCs it holds)
+
+
+def test_a_lost_route_through_the_peering_is_planned_back(tmp_path):
+    cfg, out, cloud = tmp_path / "e.toml", tmp_path / "p.json", Cloud()
+    cfg.write_text(TWO_SITES)
+    plan(cfg, out, cloud), apply(out, cloud)
+    rt = next(r for r in cloud("ec2", "r-b").rts.values() if r["Tags"])
+    rt["Routes"] = [r for r in rt["Routes"] if r["DestinationCidrBlock"] != "10.110.0.0/16"]
+    rep = plan(cfg, out, cloud)
+    assert steps(rep) == ["+ create route (destination=10.110.0.0/16, via=peering)"]
+    assert apply(out, cloud).exit_code == 0
