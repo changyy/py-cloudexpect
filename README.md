@@ -254,10 +254,20 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Area | AWS | GCP |
 |------|-----|-----|
 | Policy lint | ✅ IAM / SCP documents | ⬜ IAM role bindings and org policies (a different model: roles on resources, not policy documents) |
-| Network | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
-| Permissions (live) | ⬜ dry-run expectations | ⬜ `testIamPermissions` |
+| Network check | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
+| Plan, apply, destroy (network only) | ✅ VPC, subnets, IGW, routes, security group; peering and private zone between sites | ⬜ |
+| Plan with a cost estimate | ⬜ | ⬜ |
+| Guard rails for apply | ✅ account pinned · ⬜ allowed regions, monthly cost cap, `ExpiresAt` tag | ⬜ |
+| Permissions (live) | ⬜ dry-run expectations per identity | ⬜ `testIamPermissions` |
 | Leftovers, cost | ⬜ tagging API, Cost Explorer | ⬜ labels, billing export |
-| Plan, apply (network only) | ✅ VPC, subnets, IGW, routes, security group; peering and private zone between sites | ⬜ |
+| Partitions | ✅ `aws` · ⬜ `aws-cn`, `aws-us-gov` | n/a |
+
+| For agents (not tied to a provider) | |
+|------|-----|
+| `schema`, `init`, `init --agent claude\|agents-md\|all`, `[agreement]`, refusals that name the action and the layer | ✅ |
+| Tried by fresh agents given only the skill: they wrote the design, planned, and stopped for the user's yes | ✅ |
+| `export terraform`: hand a design that outgrew the network list over to Terraform | ⬜ |
+| An MCP server: schema / check / plan, with apply behind a confirmation | ⬜ |
 
 What stays shared across providers: the shape of the expectation file, `PASS / TODO / FAIL / ERROR`,
 exit codes and `--json`.
