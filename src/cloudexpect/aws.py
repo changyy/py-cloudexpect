@@ -4,6 +4,7 @@ cloudexpect only ever calls Describe / List / Get APIs.
 """
 from __future__ import annotations
 
+import re
 from typing import Callable, Protocol
 
 SIGN_IN_ERRORS = {"NoCredentialsError", "TokenRetrievalError", "UnauthorizedSSOTokenError", "SSOTokenLoadError",
@@ -46,6 +47,33 @@ def classify(e: BaseException) -> str:
     if error_code(e) in DENIED_CODES:
         return "denied"
     return "other"
+
+
+LAYERS = [  # (phrase in the refusal, layer, what to do)
+    ("service control polic", "an SCP denies it",
+     "An organization SCP denies it: change the SCP in the management account, or the request (region, tags, type)."),
+    ("permissions boundary", "the permissions boundary denies it",
+     "The identity's permissions boundary denies it: change the boundary."),
+    ("explicit deny in an identity-based policy", "an explicit Deny in the identity's own policy",
+     "The identity's own policy denies it (e.g. a source IP limit): check your IP / the Deny statement."),
+    ("explicit deny in a resource-based policy", "the resource policy denies it", "The resource's policy denies it."),
+    ("session policy", "the session policy denies it", "The session policy denies it."),
+    ("no identity-based policy allows", "the identity's policy doesn't allow it",
+     "Add the action to the identity's policy. If your policy file already has it, the deployed copy is "
+     "older than the file: deploy / paste it again."),
+]
+_ACTION_RE = re.compile(r"perform:?\s+([a-z0-9-]+:[A-Za-z0-9]+)")
+
+
+def explain_denied(e: BaseException) -> tuple[str, str, str]:
+    """(action, layer, what to do) from an AWS refusal message; empty strings when unknown."""
+    text = str(e)
+    m = _ACTION_RE.search(text)
+    action = m.group(1) if m else ""
+    for phrase, layer, todo in LAYERS:
+        if phrase in text:
+            return action, layer, todo
+    return action, "", "The identity is not allowed to do this; check its policies."
 
 
 def short(e: BaseException) -> str:

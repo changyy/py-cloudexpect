@@ -1,5 +1,11 @@
 """The expectation file (TOML). Everything project-specific lives here, nothing in the code.
 
+    [agreement]                         # optional: the conclusion this file records
+    summary   = "Two lab regions joined by peering; nothing open to the internet"
+    agreed_by = ["a person", "an AI agent"]
+    date      = 2026-12-08
+    reason    = "Rehearse the network before production"
+
     [target]
     provider  = "aws"                   # default; the only one implemented so far (GCP planned)
     account   = "111111111111"          # optional: refuse to check any other account
@@ -84,6 +90,7 @@ class Config:
     permissions: list[PermissionExpectation] = field(default_factory=list)
     lint_known_keys: list[str] = field(default_factory=list)
     lint_ignore: list[str] = field(default_factory=list)   # "CE105" or "CE105:<glob relative to this file>"
+    agreement: dict = field(default_factory=dict)          # who agreed, when, why
 
     @property
     def regions(self) -> list[str]:
@@ -151,6 +158,13 @@ def parse(raw: dict, path: Path | None = None) -> Config:
             raise ConfigError(f"permissions.{name}: 'files' is required")
         cfg.permissions.append(PermissionExpectation(name, files, _list(p.get("allow")), _list(p.get("deny"))))
 
+    ag = raw.get("agreement", {})
+    if ag and not isinstance(ag, dict):
+        raise ConfigError("[agreement] must be a table")
+    unknown = set(ag) - {"summary", "agreed_by", "date", "reason", "ref"}
+    if unknown:
+        raise ConfigError(f"[agreement]: unknown keys {sorted(unknown)} (summary, agreed_by, date, reason, ref)")
+    cfg.agreement = {k: (str(v) if k == "date" else v) for k, v in ag.items()}
     cfg.lint_known_keys = _list(raw.get("lint", {}).get("known_condition_keys"))
     cfg.lint_ignore = [str(x) for x in _list(raw.get("lint", {}).get("ignore"))]
     return cfg

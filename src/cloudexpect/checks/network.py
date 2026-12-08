@@ -5,7 +5,7 @@ TODO = not built yet, FAIL = built but different, ERROR = could not check (sign-
 """
 from __future__ import annotations
 
-from ..aws import classify, short
+from ..aws import classify, explain_denied, short
 from ..config import Config, Ingress, Site
 from ..result import Report, Status
 
@@ -24,8 +24,12 @@ def _call(rep: Report, where: str, what: str, fn, **kw):
         if kind == "sign-in":
             rep.add(Status.ERROR, "aws.sign-in", f"not signed in: {short(e)}", SIGN_IN_HINT, where)
             raise Stop from e
-        hint = f"The identity lacks permission for {what}" if kind == "denied" else ""
-        rep.add(Status.ERROR, "aws.call", f"cannot {what}: {short(e)}", hint, where)
+        if kind == "denied":
+            action, layer, todo = explain_denied(e)
+            msg = f"cannot {what}: {action or 'the call'} refused" + (f" ({layer})" if layer else "")
+            rep.add(Status.ERROR, "aws.denied", msg, todo + "\nCheck again afterwards; nothing was concluded about the cloud.", where)
+        else:
+            rep.add(Status.ERROR, "aws.call", f"cannot {what}: {short(e)}", "", where)
         return None
 
 
@@ -60,7 +64,8 @@ def _check_site(rep: Report, cfg: Config, site: Site, ec2) -> dict | None:
     vpcs = out.get("Vpcs", [])
     tags = " ".join(f"{k}={v}" for k, v in cfg.tags.items())
     if not vpcs:
-        rep.add(Status.TODO, "network.vpc", f"no VPC {site.cidr}" + (f" tagged {tags}" if tags else ""), where=where)
+        rep.add(Status.TODO, "network.vpc", f"no VPC {site.cidr}" + (f" tagged {tags}" if tags else ""),
+                "Not built yet. Build it (your IaC, or later `cloudexpect plan` / `apply`), then check again.", where)
         return None
     if len(vpcs) > 1:
         rep.add(Status.FAIL, "network.vpc", f"{len(vpcs)} VPCs match {site.cidr}, expected one",

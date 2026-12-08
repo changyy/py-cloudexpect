@@ -5,8 +5,9 @@
 [![Python](https://img.shields.io/pypi/pyversions/cloudexpect.svg)](https://pypi.org/project/cloudexpect/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-**Describe what your cloud should look like, and get `PASS` / `TODO` / `FAIL`.** It does read-only
-checks of the real cloud, plus an offline lint of IAM policies.
+**Write down the cloud design you and your AI agent agreed on, and let cloudexpect supervise the cloud
+against it: `PASS` / `TODO` / `FAIL`.** It does read-only checks of the real cloud, plus an offline lint
+of IAM policies.
 
 ```bash
 uvx cloudexpect lint policies/*.json
@@ -34,6 +35,8 @@ to an agent, a CI job or a schedule.
 | 5 | Machine-readable | `--json`, with the tool version |
 | 6 | Nothing hard-coded | Regions, CIDRs, tags, account and permissions all come from your expectation file |
 | 7 | Refuses the wrong account | `[target] account` stops the check if the credentials point elsewhere |
+| 8 | Made for agents | `cloudexpect schema` (JSON Schema of `expect.toml`), `cloudexpect init` (start from an example), refusals that name the missing action and the layer that refused |
+| 9 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
 
 ---
 
@@ -129,7 +132,21 @@ Routes are checked in every route table in use, including the main table when a 
 
 ### 4. The expectation file
 
+Start from an example, or give an agent the schema first:
+
+```bash
+cloudexpect init --out expect.toml          # --list for the examples
+cloudexpect schema > expect.schema.json
+```
+
+
 ```toml
+[agreement]                              # optional: the conclusion this file records
+summary   = "Two regions joined by peering; nothing open to the internet"
+agreed_by = ["Pat", "an AI agent"]
+date      = 2026-12-08
+reason    = "Rehearse the network before production"
+
 [target]
 provider = "aws"                         # default; only "aws" is implemented so far
 account  = "111111111111"                # refuse to check any other account
@@ -179,6 +196,13 @@ esac
 | `1` | something differs from what is expected (`FAIL`) |
 | `2` | could not check (`ERROR`: not signed in, no permission, bad expectation file) |
 
+A refusal says what was refused and by which layer, and identical ones are merged:
+
+```
+[ERROR] cannot list hosted zones by VPC: route53:ListHostedZonesByVPC refused (the identity's policy doesn't allow it) (×2)
+        Add the action to the identity's policy. If your policy file already has it, the deployed copy is older than the file: deploy / paste it again.
+```
+
 `WARN` never changes the exit code.
 
 ---
@@ -191,6 +215,7 @@ esac
 | Network | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
 | Permissions (live) | ⬜ dry-run expectations | ⬜ `testIamPermissions` |
 | Leftovers, cost | ⬜ tagging API, Cost Explorer | ⬜ labels, billing export |
+| Plan, apply (network only) | ⬜ plan what would make the cloud match; apply only a plan that was shown, with a separate build identity; ownership by tags | ⬜ |
 
 What stays shared across providers: the shape of the expectation file, `PASS / TODO / FAIL / ERROR`,
 exit codes and `--json`.

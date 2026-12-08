@@ -3,7 +3,11 @@
   cloudexpect lint POLICY.json ... [-c expect.toml] [--known-key KEY] [--json]
       Offline: lint policy documents; with -c also check [permissions.*] expectations.
   cloudexpect network -c expect.toml [--profile NAME] [--json]
-      Read-only: is the network as expected?
+      Read-only: is the network as agreed?
+  cloudexpect schema
+      JSON Schema of expect.toml (give it to an agent before it writes one).
+  cloudexpect init [--example NAME] [--out expect.toml] [--list]
+      Start from an example.
 
 Exit codes: 0 as expected, 3 not there yet, 1 differs, 2 could not check.
 """
@@ -11,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import json
 import os
 import sys
 from pathlib import Path
@@ -75,7 +80,38 @@ def cmd_network(args) -> Report:
     from .aws import boto3_factory
     from .checks import network
 
-    return network.run(load(args.config), boto3_factory(args.profile))
+    cfg = load(args.config)
+    rep = network.run(cfg, boto3_factory(args.profile))
+    rep.agreement = cfg.agreement
+    return rep
+
+
+EXAMPLES = Path(__file__).parent / "examples"
+
+
+def cmd_schema(args) -> int:
+    from .schema import SCHEMA
+
+    print(json.dumps(SCHEMA, indent=2))
+    return 0
+
+
+def cmd_init(args) -> int:
+    names = sorted(p.stem for p in EXAMPLES.glob("*.toml"))
+    if args.list:
+        print("\n".join(names))
+        return 0
+    if args.example not in names:
+        print(f"cloudexpect init: unknown example {args.example!r}; one of: {', '.join(names)}", file=sys.stderr)
+        return 2
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        print(f"cloudexpect init: {out} exists (use --force to overwrite)", file=sys.stderr)
+        return 2
+    out.write_text((EXAMPLES / f"{args.example}.toml").read_text())
+    print(f"wrote {out} (example {args.example}). Edit account, regions, CIDRs, tags and [agreement]; then:\n"
+          f"  cloudexpect network -c {out} --profile <read-only profile>")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -97,7 +133,19 @@ def main(argv: list[str] | None = None) -> int:
     np.add_argument("--json", action="store_true")
     np.set_defaults(fn=cmd_network)
 
+    sp = sub.add_parser("schema", help="print the JSON Schema of the expectation file (for agents and editors)")
+    sp.set_defaults(fn=cmd_schema, raw=True)
+
+    ip = sub.add_parser("init", help="write an example expectation file to start from")
+    ip.add_argument("--example", default="two-region-peering")
+    ip.add_argument("--out", default="expect.toml")
+    ip.add_argument("--force", action="store_true")
+    ip.add_argument("--list", action="store_true", help="list the examples")
+    ip.set_defaults(fn=cmd_init, raw=True)
+
     args = ap.parse_args(argv)
+    if getattr(args, "raw", False):
+        return args.fn(args)
     try:
         rep = args.fn(args)
     except ConfigError as e:

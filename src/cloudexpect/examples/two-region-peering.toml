@@ -1,0 +1,33 @@
+# Two regions joined by VPC peering. Each site: a VPC with two subnets and an internet gateway (outbound),
+# a security group that admits only ping and SSH from the two sites. Private DNS zone on both VPCs.
+# Nothing is open to the internet.
+#
+#   cloudexpect network -c expect.toml --profile <read-only profile>
+# Edit regions, CIDRs, tags and the account; keep the [agreement] up to date when the design changes.
+
+[agreement]
+summary   = "Two regions joined by peering; ping and SSH between them only; nothing open to the internet"
+agreed_by = ["<person>", "<AI agent>"]
+date      = 2026-01-01
+reason    = "<why this design>"
+
+[target]
+provider = "aws"
+account  = "111111111111"
+tags     = { Project = "demo", Env = "lab" }
+
+[network.sites.a]
+region  = "ap-southeast-5"
+cidr    = "10.110.0.0/16"
+subnets = 2
+ingress = [ { proto = "icmp", from = "@sites" }, { proto = "tcp", port = 22, from = "@sites" } ]
+
+[network.sites.b]
+region  = "ap-northeast-3"
+cidr    = "10.111.0.0/16"
+subnets = 2
+ingress = [ { proto = "icmp", from = "@sites" }, { proto = "tcp", port = 22, from = "@sites" } ]
+
+[network.peering]
+between      = ["a", "b"]
+private_zone = "lab.internal"

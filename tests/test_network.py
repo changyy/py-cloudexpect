@@ -49,7 +49,11 @@ def built_world():
 
 class Denied(Exception):
     def __init__(self):
-        super().__init__("An error occurred (AccessDenied) when calling the operation: User is not authorized")
+        super().__init__(
+            "An error occurred (AccessDenied) when calling the ListHostedZonesByVPC operation: User: "
+            "arn:aws:sts::111111111111:assumed-role/ro/me is not authorized to perform: "
+            "route53:ListHostedZonesByVPC because no identity-based policy allows the "
+            "route53:ListHostedZonesByVPC action")
         self.response = {"Error": {"Code": "AccessDenied"}}
 
 
@@ -176,12 +180,27 @@ def test_signed_out_is_error_with_hint():
     assert rep.exit_code == 2 and "sso login" in rep.results[0].hint
 
 
-def test_permission_gap_is_could_not_check():
+def test_permission_gap_is_could_not_check_and_says_what_and_where():
     w = built_world()
     w["r53_denied"] = True
     rep = run(w)
     assert rep.exit_code == 2
-    assert any("lacks permission" in r.hint for r in rep.results if r.status is Status.ERROR)
+    errors = [r for r in rep.results if r.status is Status.ERROR]
+    assert len(errors) == 1 and errors[0].count == 2                 # same refusal for both VPCs: merged
+    assert "route53:ListHostedZonesByVPC refused (the identity's policy doesn't allow it)" in errors[0].message
+    assert "deployed copy is older" in errors[0].hint
+
+
+@pytest.mark.parametrize("text, layer", [
+    ("... because no identity-based policy allows the ec2:X action", "the identity's policy"),
+    ("... with an explicit deny in a service control policy", "an SCP denies it"),
+    ("... with an explicit deny in an identity-based policy", "explicit Deny in the identity's own policy"),
+    ("... with an explicit deny in a permissions boundary", "permissions boundary"),
+])
+def test_refusal_names_the_layer(text, layer):
+    from cloudexpect.aws import explain_denied
+    action, got, todo = explain_denied(Exception(f"User x is not authorized to perform: ec2:CreateVpc {text}"))
+    assert action == "ec2:CreateVpc" and layer in got and todo
 
 
 @pytest.mark.parametrize("bad", [{"network": {"sites": {"a": {"region": "r"}}}},

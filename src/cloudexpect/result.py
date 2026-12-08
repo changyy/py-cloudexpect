@@ -12,6 +12,9 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 
 
+JSON_FORMAT = 1  # bump when the shape of --json changes
+
+
 class Status(str, Enum):
     PASS = "PASS"
     WARN = "WARN"
@@ -27,6 +30,7 @@ class Result:
     message: str
     hint: str = ""
     where: str = ""       # region, file, statement ...
+    count: int = 1        # identical results are merged
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -37,8 +41,13 @@ class Result:
 @dataclass
 class Report:
     results: list[Result] = field(default_factory=list)
+    agreement: dict = field(default_factory=dict)   # [agreement] of the expectation file, shown in reports
 
     def add(self, status: Status, check: str, message: str, hint: str = "", where: str = "") -> Result:
+        for r in self.results:
+            if (r.status, r.check, r.message, r.hint, r.where) == (status, check, message, hint, where):
+                r.count += 1
+                return r
         r = Result(status, check, message, hint, where)
         self.results.append(r)
         return r
@@ -62,14 +71,23 @@ class Report:
     def to_json(self) -> str:
         from ._version import __version__
 
-        return json.dumps({"tool": "cloudexpect", "version": __version__, "exit_code": self.exit_code,
-                           "results": [r.to_dict() for r in self.results]}, indent=2)
+        out = {"format": JSON_FORMAT, "tool": "cloudexpect", "version": __version__, "exit_code": self.exit_code}
+        if self.agreement:
+            out["agreement"] = self.agreement
+        out["results"] = [r.to_dict() for r in self.results]
+        return json.dumps(out, indent=2)
 
     def render(self, stream=None, color: bool | None = None) -> None:
         stream = stream or sys.stdout
         if color is None:
             color = hasattr(stream, "isatty") and stream.isatty()
         paint = {Status.PASS: "32", Status.WARN: "33", Status.TODO: "33", Status.FAIL: "31", Status.ERROR: "31"}
+        if self.agreement:
+            a = self.agreement
+            by = ", ".join(a["agreed_by"]) if isinstance(a.get("agreed_by"), list) else a.get("agreed_by", "")
+            stream.write(f"Agreement: {a.get('summary', '(no summary)')}"
+                         + (f" (agreed by {by}" if by else "") + (f" on {a['date']}" if a.get("date") else "")
+                         + (")" if by else "") + "\n")
         last_where = None
         for r in self.results:
             if r.where and r.where != last_where:
@@ -78,7 +96,7 @@ class Report:
             tag = f"[{r.status.value}]"
             if color:
                 tag = f"\033[{paint[r.status]}m{tag}\033[0m"
-            stream.write(f"{tag} {r.message}\n")
+            stream.write(f"{tag} {r.message}" + (f" (×{r.count})" if r.count > 1 else "") + "\n")
             if r.hint:
                 for line in r.hint.splitlines():
                     stream.write(f"       {line}\n")

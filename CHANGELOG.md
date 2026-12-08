@@ -2,6 +2,21 @@
 
 Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
 
+## UNRELEASED
+
+For agents, and for supervising an agreed design.
+
+- `cloudexpect schema`: the JSON Schema of `expect.toml`, so an agent writes a valid file in one go.
+- `cloudexpect init [--example NAME] [--out FILE] [--list]`: start from an example (`two-region-peering`).
+- `[agreement]` in `expect.toml` (summary, agreed_by, date, reason, ref): the conclusion the file records.
+  It heads every report and the `--json` output. Unknown keys are refused.
+- Refusals say what and where: the action (`route53:ListHostedZonesByVPC`) and the layer that refused
+  (an SCP, the identity's own Deny, a permissions boundary, a resource or session policy, or nothing
+  allowing it). When nothing allows it, the hint mentions a deployed policy copy older than its file.
+- Identical results are merged and counted (`(×2)`).
+- `TODO` names the next step.
+- `--json` carries `"format": 1`.
+
 ## 1.20261208.1211123
 
 First release. AWS only.
