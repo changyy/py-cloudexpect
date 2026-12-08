@@ -7,7 +7,7 @@ import pytest
 from cloudexpect.cli import main
 from cloudexpect.config import parse
 from cloudexpect.export.terraform import render
-from test_build import AGREEMENT, TWO_SITES
+from agreements import AGREEMENT, TWO_SITES
 import tomllib
 
 
@@ -39,6 +39,7 @@ def test_export_command_writes_and_refuses_to_overwrite(tmp_path):
     assert main(["export", "terraform", "-c", str(cfg), "--out", str(out), "--force"]) == 0
 
 
+@pytest.mark.needs_terraform
 @pytest.mark.skipif(not shutil.which("terraform"), reason="terraform not installed")
 def test_terraform_validates_it(tmp_path):                      # pragma: no cover - needs terraform
     (tmp_path / "main.tf").write_text(render(parse(tomllib.loads(TWO_SITES))))

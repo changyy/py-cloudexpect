@@ -1,0 +1,83 @@
+# Each mutation breaks one rule that matters. `uv run --group dev python dev/mutate.py` applies them one
+# at a time and expects at least one test to fail ("caught"). A mutation that survives means the tests no
+# longer guard that rule. `find` must occur exactly once in `file`.
+
+[[mutation]]
+why  = "typos in expect.toml must be refused, not silently skipped"
+file = "src/cloudexpect/config.py"
+find = "    _check_keys(raw)\n"
+replace = "    pass\n"
+
+[[mutation]]
+why  = "a resource of the agreement that isn't cloudexpect's must never be touched"
+file = "src/cloudexpect/build/network.py"
+find = 'if obs["vpc"] and not obs["vpc"]["managed"]:'
+replace = 'if False:'
+
+[[mutation]]
+why  = "apply runs only the plan that was shown"
+file = "src/cloudexpect/cli.py"
+find = "if [s.key for s in steps] != shown:"
+replace = "if False:"
+
+[[mutation]]
+why  = "without a terminal and without --yes, nothing is built"
+file = "src/cloudexpect/cli.py"
+find = "    if not sys.stdin.isatty():\n        return False"
+replace = "    if not sys.stdin.isatty():\n        return True"
+
+[[mutation]]
+why  = "destroy removes the peering before the VPCs"
+file = "src/cloudexpect/build/network.py"
+find = '                steps.append(Step("delete", "peering", p.a, {"id": pcx["VpcPeeringConnectionId"]}))'
+replace = "                pass"
+
+[[mutation]]
+why  = "a plan above the cost cap is refused"
+file = "src/cloudexpect/build/network.py"
+find = "if cfg.max_monthly_usd is not None and total > cfg.max_monthly_usd:"
+replace = "if False:"
+
+[[mutation]]
+why  = "a security group admitting more than agreed is a FAIL"
+file = "src/cloudexpect/checks/network.py"
+find = "extra = [r for r in ingress if not any(_rule_matches(r, e) for e in site.ingress)]"
+replace = "extra = []"
+
+[[mutation]]
+why  = "stray network resources are found"
+file = "src/cloudexpect/checks/leftovers.py"
+find = "                    if rid not in agreed:"
+replace = "                    if False:"
+
+[[mutation]]
+why  = "a deployed policy that differs from its file is drift"
+file = "src/cloudexpect/checks/perms.py"
+find = "    return diff\n"
+replace = "    return []\n"
+
+[[mutation]]
+why  = "several keys in one Null block of a Deny are reported (they are ANDed)"
+file = "src/cloudexpect/policy/lint.py"
+find = "                    if len(trues) > 1:"
+replace = "                    if False:"
+
+[[mutation]]
+why  = "an explicit Deny wins over an Allow"
+file = "src/cloudexpect/policy/lint.py"
+find = '    hard_deny = [s for s in stmts if s.effect == "Deny" and not s.condition and s.matches(action)]'
+replace = "    hard_deny = []"
+
+[[mutation]]
+why  = "not built yet is exit 3, not success"
+file = "src/cloudexpect/result.py"
+find = "        if self.count(Status.TODO):\n            return 3"
+replace = "        if self.count(Status.TODO):\n            return 0"
+
+[[mutation]]
+why  = "a sign-in problem is ERROR (could not check), not a result about the cloud"
+file = "src/cloudexpect/aws.py"
+find = '''    if type(e).__name__ in SIGN_IN_ERRORS or error_code(e) in {"ExpiredToken", "ExpiredTokenException"}:
+        return "sign-in"'''
+replace = '''    if False:
+        return "sign-in"'''

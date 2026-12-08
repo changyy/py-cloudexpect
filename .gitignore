@@ -4,3 +4,6 @@ __pycache__/
 dist/
 .pytest_cache/
 uv.lock
+.coverage
+coverage.xml
+htmlcov/

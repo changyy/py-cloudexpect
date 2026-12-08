@@ -16,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
-      - name: Run tests
-        run: uv run --python ${{ matrix.python }} --group dev pytest -q
+      - name: Run tests (with coverage, fails under 90 %)
+        run: uv run --python ${{ matrix.python }} --group dev pytest -q --cov
+      - name: Mutation check (every rule that matters is guarded by a test)
+        run: uv run --python ${{ matrix.python }} --group dev python dev/mutate.py
       - name: Lint the examples
         run: uv run --python ${{ matrix.python }} cloudexpect lint -c examples/expect.toml

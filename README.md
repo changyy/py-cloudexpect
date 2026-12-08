@@ -386,10 +386,11 @@ exit codes and `--json`.
 ## Develop
 
 ```bash
-uv run --group dev pytest -q
+uv run --group dev pytest -q --cov          # unit, component and CLI tests; no account, no cost
+uv run --group dev python dev/mutate.py     # each safety rule broken on purpose must fail a test
 ```
 
-Tests use small in-memory fakes of the AWS responses: no account, no cost.
+How the tests are built, and what a new feature needs: [TESTING.md](./TESTING.md).
 
 ## License
 

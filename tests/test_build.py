@@ -7,20 +7,9 @@ import pytest
 from cloudexpect.build import network as build
 from cloudexpect.cli import cmd_apply, cmd_destroy, cmd_plan
 from cloudexpect.result import Status
-from fake_cloud import Cloud
+from agreements import AGREEMENT, TWO_SITES
+from fakes.cloud import Cloud
 
-AGREEMENT = '''
-[agreement]
-summary = "one lab site, ping and SSH from inside only"
-[target]
-account = "111111111111"
-tags = { Project = "demo", Env = "lab" }
-[network.sites.a]
-region = "r-a"
-cidr = "10.110.0.0/16"
-subnets = 2
-ingress = [ { proto = "icmp", from = "@sites" }, { proto = "tcp", port = 22, from = "@sites" } ]
-'''
 
 
 @pytest.fixture(autouse=True)
@@ -158,17 +147,6 @@ between = ["a", "b"]
     assert any("create peering" in r.message for r in rep.results)
 
 
-TWO_SITES = AGREEMENT + '''
-[network.sites.b]
-region = "r-b"
-cidr = "10.111.0.0/16"
-subnets = 2
-ingress = [ { proto = "icmp", from = "@sites" }, { proto = "tcp", port = 22, from = "@sites" } ]
-
-[network.peering]
-between = ["a", "b"]
-private_zone = "lab.internal"
-'''
 
 
 def test_two_sites_with_peering_and_a_private_zone(tmp_path):
