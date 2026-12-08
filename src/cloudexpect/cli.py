@@ -404,6 +404,9 @@ def main(argv: list[str] | None = None) -> int:
                          "SKILL.md), a section in AGENTS.md, or both. An existing expect.toml is kept")
     ip.set_defaults(fn=cmd_init, raw=True)
 
+    for sp_ in (lp, np, pm, lp2, pp, app, dp):
+        sp_.add_argument("--junit", metavar="FILE", help="also write the results as JUnit XML (for CI)")
+
     args = ap.parse_args(argv)
     if getattr(args, "raw", False):
         return args.fn(args)
@@ -412,6 +415,8 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         rep = Report()
         rep.add(Status.ERROR, "config", str(e))
+    if getattr(args, "junit", None):
+        Path(args.junit).write_text(rep.to_junit(f"cloudexpect.{args.cmd}"))
     if args.json:
         print(rep.to_json())
     else:

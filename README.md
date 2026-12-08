@@ -33,7 +33,7 @@ with a build identity and a person's yes.
 | 2 | "This policy set **may** / **may not** do X" | Per-action expectations in `expect.toml`, including *must allow* (CE201 / CE202) |
 | 3 | The network as designed, read-only | Per region: VPC by tags + CIDR, subnets, internet gateway, security group ingress **exactly** as expected. Between regions: peering, routes both ways, private hosted zone |
 | 4 | `TODO` vs `FAIL` vs `ERROR` | Exit `3` not built yet, `1` differs, `2` could not check (not signed in, no permission); `0` as expected |
-| 5 | Machine-readable | `--json`, with the tool version |
+| 5 | Machine-readable | `--json` with the tool version; `--junit FILE` for CI |
 | 6 | Nothing hard-coded | Regions, CIDRs, tags, account and permissions all come from your expectation file |
 | 7 | Refuses the wrong account | `[target] account` stops the check if the credentials point elsewhere |
 | 8 | Made for agents | `cloudexpect schema` (JSON Schema of `expect.toml`), `cloudexpect init` (start from an example), refusals that name the missing action and the layer that refused |
@@ -275,7 +275,43 @@ Anything carrying the agreement's tags that the agreement doesn't describe, per 
 
 It needs `tag:GetResources` (the Resource Groups Tagging API), which only sees resources that carry tags.
 
-### 9. In scripts, CI and agents
+### 9. In CI (Jenkins, GitLab, GitHub)
+
+Every command that reports results takes `--junit FILE`: one test case per result. FAIL is a failure,
+ERROR an error, TODO skipped, and WARN passes with its text. CI shows it as test results, with trends.
+
+```groovy
+pipeline {
+  agent { docker { image 'python:3.12-slim' } }
+  stages {
+    stage('Install') { steps { sh 'pip install "cloudexpect[aws]==<version>"' } }      // pin it
+    stage('Check') {
+      steps {
+        withAWS(role: 'cloudexpect-readonly', roleAccount: '111111111111') {           // read-only role
+          script {
+            def rc = sh(returnStatus: true, script: 'cloudexpect network -c expect.toml --junit check.xml')
+            junit 'check.xml'
+            if (rc == 1) error('differs from the agreement')
+            if (rc == 2) error('could not check (sign-in, permission)')
+            if (rc == 3) unstable('not built yet')
+          }
+        }
+      }
+    }
+    stage('Plan')    { steps { withAWS(role: 'cloudexpect-readonly', roleAccount: '111111111111') {
+                         sh 'cloudexpect plan -c expect.toml --out plan.json || test $? -eq 3' } } }
+    stage('Approve') { steps { input message: 'Apply this plan?', submitter: 'infra-admins' } }  // the person's yes
+    stage('Apply')   { steps { withAWS(role: 'cloudexpect-build', roleAccount: '111111111111') {
+                         sh 'cloudexpect apply plan.json --yes' } } }   // refuses if anything changed since the plan
+  }
+}
+```
+
+CI can't sign in through a browser: use a role (an instance role, or the AWS Steps / Credentials plugins).
+Use a read-only role for checks, and a build role only in the Apply stage. A scheduled job
+(`cron('H */6 * * *')`) running `network`, `leftovers` and `perms` supervises drift between deployments.
+
+### 10. In scripts and agents
 
 ```bash
 cloudexpect network -c expect.toml; case $? in
@@ -323,6 +359,18 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Tried by fresh agents given only the skill: they wrote the design, planned, and stopped for the user's yes | ✅ |
 | `export terraform`: hand a design that outgrew the network list over to Terraform (AWS provider) | ✅ |
 | An MCP server: schema / check / plan, with apply behind a confirmation | ⬜ |
+
+| Next: gates for any deployment method (images, git, deb, Jenkins + ansible) and zero-downtime updates | |
+|------|-----|
+| `--junit` for CI (Jenkins, GitLab, GitHub) | ✅ |
+| `vms`: machines, image, AZ spread, `min_healthy` | ⬜ |
+| `http`: status, content, certificate days left, per machine for rolling updates | ⬜ |
+| `lb`: load balancer and target group, enough healthy targets in ≥ 2 AZs | ⬜ |
+| `--probe` (opt-in, read-only through SSM): deb versions, git checkout, services running | ⬜ |
+| `plan` marks steps that may interrupt traffic | ⬜ |
+
+cloudexpect doesn't deploy software. Your deployment flow does, and cloudexpect checks each step against
+the agreement.
 
 What stays shared across providers: the shape of the expectation file, `PASS / TODO / FAIL / ERROR`,
 exit codes and `--json`.

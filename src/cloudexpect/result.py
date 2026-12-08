@@ -7,6 +7,7 @@ WARN never changes the exit code.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -76,6 +77,33 @@ class Report:
             out["agreement"] = self.agreement
         out["results"] = [r.to_dict() for r in self.results]
         return json.dumps(out, indent=2)
+
+    def to_junit(self, suite: str = "cloudexpect") -> str:
+        """JUnit XML for CI (Jenkins, GitLab, GitHub): one test case per result.
+        FAIL -> failure, ERROR -> error, TODO -> skipped (not there yet), WARN -> passed, text in system-out."""
+        import xml.etree.ElementTree as ET
+
+        counts = {s: self.count(s) for s in Status}
+        ts = ET.Element("testsuite", name=suite, tests=str(len(self.results)),
+                        failures=str(counts[Status.FAIL]), errors=str(counts[Status.ERROR]),
+                        skipped=str(counts[Status.TODO]))
+        if self.agreement.get("summary"):
+            props = ET.SubElement(ts, "properties")
+            ET.SubElement(props, "property", name="agreement", value=str(self.agreement["summary"]))
+        for r in self.results:
+            klass = suite + "." + (re.sub(r"[^A-Za-z0-9]+", "_", r.where or "general").strip("_") or "general")
+            tc = ET.SubElement(ts, "testcase", classname=klass, name=f"{r.check}: {r.message}"[:250])
+            text = r.hint or r.message
+            if r.status is Status.FAIL:
+                ET.SubElement(tc, "failure", message=r.message[:250], type=r.check).text = text
+            elif r.status is Status.ERROR:
+                ET.SubElement(tc, "error", message=r.message[:250], type=r.check).text = text
+            elif r.status is Status.TODO:
+                ET.SubElement(tc, "skipped", message=f"not there yet: {r.message}"[:250])
+            elif r.status is Status.WARN:
+                ET.SubElement(tc, "system-out").text = f"WARN {r.message}\n{r.hint}".strip()
+        ET.indent(ts)
+        return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(ts, encoding="unicode") + "\n"
 
     def render(self, stream=None, color: bool | None = None) -> None:
         stream = stream or sys.stdout

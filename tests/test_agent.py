@@ -120,3 +120,29 @@ def test_init_agents_md_adds_one_section_and_replaces_it_with_force(tmp_path):
 def test_init_agent_all(tmp_path):
     assert main(["init", "--out", str(tmp_path / "expect.toml"), "--agent", "all"]) == 0
     assert (tmp_path / ".claude/skills/cloudexpect/SKILL.md").exists() and (tmp_path / "AGENTS.md").exists()
+
+
+def test_junit_maps_every_status(tmp_path):
+    import xml.etree.ElementTree as ET
+    rep = Report(agreement={"summary": "two sites"})
+    rep.add(Status.PASS, "network.vpc", "VPC ok", where="site a (r-a)")
+    rep.add(Status.WARN, "agreement.expired", "expired", "extend it", "identity")
+    rep.add(Status.TODO, "network.vpc", "no VPC", where="site b (r-b)")
+    rep.add(Status.FAIL, "network.sg.extra", "admits more", "tcp 22 from 0.0.0.0/0", "site a (r-a)")
+    rep.add(Status.ERROR, "aws.denied", "refused", "add it", "peering a <-> b")
+    ts = ET.fromstring(rep.to_junit("cloudexpect.network"))
+    assert (ts.get("tests"), ts.get("failures"), ts.get("errors"), ts.get("skipped")) == ("5", "1", "1", "1")
+    cases = ts.findall("testcase")
+    assert cases[0].get("classname") == "cloudexpect.network.site_a_r_a" and cases[0].find("failure") is None and cases[1].find("system-out").text.startswith("WARN expired")
+    assert cases[2].find("skipped") is not None
+    assert cases[3].find("failure").text == "tcp 22 from 0.0.0.0/0"
+    assert cases[4].find("error") is not None and cases[4].get("classname") == "cloudexpect.network.peering_a_b"
+    assert ts.find("properties/property").get("value") == "two sites"
+
+
+def test_junit_flag_writes_the_file(tmp_path):
+    import xml.etree.ElementTree as ET
+    out = tmp_path / "report.xml"
+    assert main(["lint", str(ROOT / "tests/fixtures/null-and.json"), "--junit", str(out)]) == 1
+    ts = ET.parse(out).getroot()
+    assert ts.get("name") == "cloudexpect.lint" and ts.get("failures") == "1"

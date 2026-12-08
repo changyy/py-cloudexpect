@@ -13,6 +13,9 @@ Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
   a one-way hand-over (tagged `ManagedBy=terraform`, so apply / destroy leave it alone, and check still
   checks it). Passes `terraform fmt -check` and `validate`; a read-only `terraform plan` lists the same
   resources as `cloudexpect plan`.
+- `--junit FILE` on lint, network, perms, leftovers, plan, apply and destroy: JUnit XML for CI (FAIL →
+  failure, ERROR → error, TODO → skipped, WARN → passed with output; the agreement as a property). The
+  README has a Jenkins example: read-only role for checks, `input` approval before apply.
 - `plan` shows the estimated monthly cost of the agreement from AWS list prices: the fixed part, and
   usage-based charges (data transfer, DNS queries) named, not guessed.
 - `cloudexpect leftovers -c expect.toml`: what carries the agreement's tags but isn't described by it (the
