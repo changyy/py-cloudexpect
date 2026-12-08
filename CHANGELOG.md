@@ -2,7 +2,7 @@
 
 Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
 
-## UNRELEASED
+## 1.20261209.1013132
 
 - Guard rails in `[target]`:
   - `regions = [...]`: a site outside these regions is refused when the file is loaded (exit 2).
