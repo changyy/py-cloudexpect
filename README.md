@@ -63,7 +63,7 @@ use your usual AWS credentials (`--profile`, `AWS_PROFILE`, SSO and so on). Give
 ### 1. Lint policies (offline)
 
 ```bash
-cloudexpect lint policies/*.json [--known-key KEY] [--json]
+cloudexpect lint policies/*.json [--known-key KEY] [--ignore RULE[:GLOB]] [--json]
 ```
 
 | Rule | Finding | |
@@ -154,7 +154,11 @@ private_zone = "lab.internal"
 
 [lint]
 known_condition_keys = []                # keys AWS added after this release
+ignore = ["CE105:policies/full-access.json"]   # a rule, or rule:glob relative to this file
 ```
+
+A file named by several permission sets is linted once. To check an SCP the way AWS applies it, list it
+together with a file holding AWS's default `FullAWSAccess` SCP (allow `*`), and ignore CE105 for that file.
 
 A complete example: [`examples/`](./examples).
 

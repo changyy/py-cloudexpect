@@ -96,3 +96,25 @@ def test_config_expands_sites_in_ingress():
         "a": {"region": "r1", "cidr": "10.1.0.0/16", "ingress": [{"proto": "icmp", "from": "@sites"}]},
         "b": {"region": "r2", "cidr": "10.2.0.0/16"}}}})
     assert cfg.sites["a"].ingress[0].sources == ["10.1.0.0/16", "10.2.0.0/16"]
+
+
+def test_each_file_once_and_ignore_by_rule_and_glob(tmp_path, capsys, monkeypatch):
+    pol = tmp_path / "policies"
+    pol.mkdir()
+    (pol / "full-access.json").write_text('{"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}')
+    (pol / "deny.json").write_text('{"Statement": [{"Sid": "D", "Effect": "Deny", "Action": "ec2:RunInstances", "Resource": "*"}]}')
+    cfg = tmp_path / "conf" / "expect.toml"
+    cfg.parent.mkdir()
+    cfg.write_text('[permissions.a]\nfiles = ["../policies/deny.json", "../policies/full-access.json"]\n'
+                   'deny = ["ec2:RunInstances"]\n'
+                   '[permissions.b]\nfiles = ["../policies/full-access.json"]\nallow = ["ec2:DescribeVpcs"]\n')
+    monkeypatch.chdir(tmp_path)
+    assert main(["lint", "-c", str(cfg)]) == 0                       # CE105 is a WARN
+    out = capsys.readouterr().out
+    assert out.count("== policies/full-access.json") == 1            # once, and without "../"
+    assert "CE105" not in out and "allows every action" in out
+    cfg.write_text(cfg.read_text() + '[lint]\nignore = ["CE105:../policies/full-*.json"]\n')
+    main(["lint", "-c", str(cfg)])
+    assert "allows every action" not in capsys.readouterr().out
+    main(["lint", str(pol / "full-access.json"), "--ignore", "CE105"])
+    assert "allows every action" not in capsys.readouterr().out

@@ -16,5 +16,8 @@ First release. AWS only.
 - `cloudexpect lint -c expect.toml`: "may / may not" expectations per action (CE201 / CE202).
 - `cloudexpect network -c expect.toml` (read-only): VPC by tags and CIDR, subnets, internet gateway,
   security group ingress exactly as expected, peering, routes both ways, private hosted zone.
+- Skip a lint rule with `--ignore CE105` or `[lint] ignore = ["CE105:<glob>"]`, e.g. for a file holding
+  AWS's default `FullAWSAccess` SCP, so an SCP's denies can be checked against what AWS allows by default.
+  A file named by several permission sets is linted once, and is shown without `../`.
 - Results `PASS / WARN / TODO / FAIL / ERROR`; exit codes `0` as expected, `3` not there yet,
   `1` differs, `2` could not check; `--json` with the version.

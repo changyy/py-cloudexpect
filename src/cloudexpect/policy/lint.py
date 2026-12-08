@@ -60,8 +60,8 @@ def _list(v):
     return v if isinstance(v, list) else [v]
 
 
-def load_statements(path: Path) -> tuple[list[Statement], list[Result]]:
-    name = str(path)
+def load_statements(path: Path, name: str | None = None) -> tuple[list[Statement], list[Result]]:
+    name = name or str(path)
     try:
         doc = json.loads(Path(path).read_text())
     except FileNotFoundError:

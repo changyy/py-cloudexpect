@@ -17,6 +17,9 @@
     between      = ["a", "b"]
     private_zone = "lab.internal"       # optional
 
+    [lint]
+    ignore = ["CE105:policies/full-access.json"]   # rule, or rule:glob relative to this file
+
     [permissions.readonly]              # used by `cloudexpect lint -c`
     files = ["policies/readonly.json"]  # relative to this file
     allow = ["ec2:DescribeVpcAttribute"]
@@ -80,6 +83,7 @@ class Config:
     peerings: list[Peering] = field(default_factory=list)
     permissions: list[PermissionExpectation] = field(default_factory=list)
     lint_known_keys: list[str] = field(default_factory=list)
+    lint_ignore: list[str] = field(default_factory=list)   # "CE105" or "CE105:<glob relative to this file>"
 
     @property
     def regions(self) -> list[str]:
@@ -148,4 +152,5 @@ def parse(raw: dict, path: Path | None = None) -> Config:
         cfg.permissions.append(PermissionExpectation(name, files, _list(p.get("allow")), _list(p.get("deny"))))
 
     cfg.lint_known_keys = _list(raw.get("lint", {}).get("known_condition_keys"))
+    cfg.lint_ignore = [str(x) for x in _list(raw.get("lint", {}).get("ignore"))]
     return cfg
