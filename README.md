@@ -38,7 +38,8 @@ with a build identity and a person's yes.
 | 7 | Refuses the wrong account | `[target] account` stops the check if the credentials point elsewhere |
 | 8 | Made for agents | `cloudexpect schema` (JSON Schema of `expect.toml`), `cloudexpect init` (start from an example), refusals that name the missing action and the layer that refused |
 | 9 | Builds simple networks too | `plan` (read-only) → `apply` (only the plan shown, asks y/N) → `destroy` (only what it built, by tag) |
-| 10 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
+| 10 | Finds leftovers | `leftovers`: what carries the agreement's tags but isn't described by it |
+| 11 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
 
 ---
 
@@ -223,7 +224,21 @@ together with a file holding AWS's default `FullAWSAccess` SCP (allow `*`), and 
 
 A complete example: [`examples/`](./examples).
 
-### 6. In scripts, CI and agents
+### 6. Leftovers (read-only)
+
+```bash
+cloudexpect leftovers -c expect.toml --profile my-readonly
+```
+
+Anything carrying the agreement's tags that the agreement doesn't describe, per region:
+- **A network resource outside the agreed VPCs** (a stray VPC, security group, subnet, peering) is a
+  `FAIL`. It shouldn't be there.
+- **Anything else tagged** (instances, volumes, addresses, NAT gateways ...) is a `WARN`: not described,
+  and it may cost money.
+
+It needs `tag:GetResources` (the Resource Groups Tagging API), which only sees resources that carry tags.
+
+### 7. In scripts, CI and agents
 
 ```bash
 cloudexpect network -c expect.toml; case $? in
@@ -261,7 +276,8 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | Plan with a cost estimate | ⬜ | ⬜ |
 | Guard rails for apply | ✅ account pinned, allowed regions, `ExpiresAt` tag · ⬜ monthly cost cap | ⬜ |
 | Permissions (live) | ⬜ dry-run expectations per identity | ⬜ `testIamPermissions` |
-| Leftovers, cost | ⬜ tagging API, Cost Explorer | ⬜ labels, billing export |
+| Leftovers | ✅ tagging API: stray network resources FAIL, other tagged resources WARN | ⬜ labels |
+| Cost | ⬜ Cost Explorer by tag | ⬜ billing export |
 | Partitions | ✅ `aws` · ⬜ `aws-cn`, `aws-us-gov` | n/a |
 
 | For agents (not tied to a provider) | |

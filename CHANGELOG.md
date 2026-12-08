@@ -8,6 +8,9 @@ Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
   - `regions = [...]`: a site outside these regions is refused when the file is loaded (exit 2).
   - `expires = YYYY-MM-DD`: apply tags everything it builds `ExpiresAt`; after the date, check and plan
     warn (extend it, or destroy).
+- `cloudexpect leftovers -c expect.toml`: what carries the agreement's tags but isn't described by it (the
+  Resource Groups Tagging API, per region). A network resource outside the agreed VPCs is a FAIL; other
+  tagged resources (instances, volumes, ...) are WARN. Read-only; needs `tag:GetResources`.
 
 ## 1.20261209.1005747
 

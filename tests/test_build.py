@@ -234,3 +234,36 @@ def test_expires_tags_what_is_built_and_warns_after_the_date(tmp_path):
     rep = plan(cfg, out, cloud)
     assert any(r.check == "agreement.expired" and r.status is Status.WARN for r in rep.results)
     destroy(cfg, cloud)
+
+
+def leftovers(cfg, cloud):
+    from cloudexpect.cli import cmd_leftovers
+    return cmd_leftovers(Namespace(config=str(cfg), profile=None, json=False), clients=cloud)
+
+
+PROJECT_TAGS = [{"Key": "Project", "Value": "demo"}, {"Key": "Env", "Value": "lab"}]
+
+
+def test_leftovers_none_after_apply_then_a_stray_vpc_and_an_instance(tmp_path):
+    cfg, out, cloud = tmp_path / "e.toml", tmp_path / "p.json", Cloud()
+    cfg.write_text(TWO_SITES)
+    plan(cfg, out, cloud), apply(out, cloud)
+    assert leftovers(cfg, cloud).exit_code == 0                         # all of it is the agreement
+    r = cloud("ec2", "r-b")
+    r.create_vpc(CidrBlock="10.199.0.0/16", TagSpecifications=[{"ResourceType": "vpc", "Tags": PROJECT_TAGS}])
+    r.extra.append(("instance/i-0abc", PROJECT_TAGS))
+    rep = leftovers(cfg, cloud)
+    assert rep.exit_code == 1
+    stray = next(x for x in rep.results if x.check == "leftovers.network")
+    other = next(x for x in rep.results if x.check == "leftovers.other")
+    assert stray.where == "r-b" and "vpc vpc-" in stray.hint   # its default SG carries no tags, as on AWS
+    assert other.status is Status.WARN and "instance i-0abc" in other.hint
+    assert any(x.check == "leftovers.none" and x.where == "r-a" for x in rep.results)
+
+
+def test_leftovers_without_the_tagging_permission_says_which(tmp_path):
+    cfg, cloud = tmp_path / "e.toml", Cloud()
+    cfg.write_text(AGREEMENT)
+    cloud.tagging_denied = True
+    rep = leftovers(cfg, cloud)
+    assert rep.exit_code == 2 and any("tag:GetResources refused" in x.message for x in rep.results)

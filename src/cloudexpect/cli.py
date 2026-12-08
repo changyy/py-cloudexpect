@@ -4,6 +4,8 @@
       Offline: lint policy documents; with -c also check [permissions.*] expectations.
   cloudexpect network -c expect.toml [--profile NAME] [--json]
       Read-only: is the network as agreed?
+  cloudexpect leftovers -c expect.toml [--profile NAME] [--json]
+      Read-only: resources carrying the agreement's tags that it doesn't describe (strays, things that cost).
   cloudexpect plan -c expect.toml [--profile NAME] [--out plan.json]
       Read-only: what would make the cloud match the agreement (network: VPC, subnets, IGW, routes, SG).
   cloudexpect apply plan.json [--profile NAME] [--yes]
@@ -210,6 +212,14 @@ def cmd_destroy(args, clients=None) -> Report:
     return rep
 
 
+def cmd_leftovers(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .checks import leftovers
+
+    cfg = load(args.config)
+    return leftovers.run(cfg, clients or boto3_factory(args.profile))
+
+
 EXAMPLES = Path(__file__).parent / "examples"
 
 
@@ -302,6 +312,12 @@ def main(argv: list[str] | None = None) -> int:
     np.add_argument("--profile", help="AWS profile (default: the usual AWS environment)")
     np.add_argument("--json", action="store_true")
     np.set_defaults(fn=cmd_network)
+
+    lp2 = sub.add_parser("leftovers", help="read-only: what carries the agreement's tags but isn't described by it")
+    lp2.add_argument("-c", "--config", required=True)
+    lp2.add_argument("--profile", help="a read-only profile (needs tag:GetResources)")
+    lp2.add_argument("--json", action="store_true")
+    lp2.set_defaults(fn=cmd_leftovers)
 
     pp = sub.add_parser("plan", help="read-only: what would make the cloud match the agreement")
     pp.add_argument("-c", "--config", required=True)

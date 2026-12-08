@@ -51,6 +51,7 @@ class Region:
     def __init__(self, name, cloud):
         self.name, self.cloud = name, cloud
         self.vpcs, self.subnets, self.igws, self.rts, self.sgs, self.rules = {}, {}, {}, {}, {}, {}
+        self.extra = []       # (arn path, tags) of other tagged resources, e.g. ("instance/i-1", [...])
 
     # --- describe
     def describe_availability_zones(self, Filters=None):
@@ -234,6 +235,29 @@ class Region:
                 del t[k]
 
 
+class Tagging:
+    """Resource Groups Tagging API: tagged resources of one region, as ARNs."""
+    def __init__(self, region):
+        self.r = region
+
+    def get_resources(self, TagFilters, ResourcesPerPage=100, PaginationToken=""):
+        if self.r.cloud.tagging_denied:
+            raise ApiError("AccessDeniedException", "User: x is not authorized to perform: tag:GetResources because "
+                           "no identity-based policy allows the tag:GetResources action")
+        want = {f["Key"]: f["Values"] for f in TagFilters}
+        items = [(f"vpc/{k}", v) for k, v in self.r.vpcs.items()] + [(f"subnet/{k}", v) for k, v in self.r.subnets.items()] \
+            + [(f"internet-gateway/{k}", v) for k, v in self.r.igws.items()] + [(f"route-table/{k}", v) for k, v in self.r.rts.items()] \
+            + [(f"security-group/{k}", v) for k, v in self.r.sgs.items()] \
+            + [(f"vpc-peering-connection/{k}", v) for k, v in self.r.cloud.peerings.items() if v["_ra"] == self.r.name] \
+            + [(path, {"Tags": tags}) for path, tags in self.r.extra]
+        out = []
+        for path, obj in items:
+            tags = {t["Key"]: t["Value"] for t in obj.get("Tags", [])}
+            if all(tags.get(k) in v for k, v in want.items()):
+                out.append({"ResourceARN": f"arn:aws:ec2:{self.r.name}:111111111111:{path}"})
+        return {"ResourceTagMappingList": out, "PaginationToken": ""}
+
+
 class Route53:
     def __init__(self, cloud):
         self.cloud = cloud
@@ -277,12 +301,15 @@ class Cloud:
         self.fail_after = None
         self.peerings = {}
         self.route53 = Route53(self)
+        self.tagging_denied = False
 
     def __call__(self, service, region):
         if service == "sts":
             return STS(self.account)
         if service == "route53":
             return self.route53
+        if service == "resourcegroupstaggingapi":
+            return Tagging(self.regions.setdefault(region, Region(region, self)))
         return self.regions.setdefault(region, Region(region, self))
 
     def count(self):
