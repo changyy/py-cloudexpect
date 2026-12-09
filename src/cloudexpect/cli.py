@@ -9,6 +9,9 @@
       also on each machine through SSM: package versions, services, git checkouts.
   cloudexpect lb -c expect.toml [--profile NAME] [--json]
       Read-only: load balancers as agreed (listeners, healthy targets in enough AZs, every machine a target).
+  cloudexpect health -c expect.toml [--only NAME] [--interval 30m [--times N]] [--profile NAME] [--json]
+      Read-only: service health over the last window (5xx share, p95, traffic) from load balancer metrics
+      and access logs. Runs once (for Jenkins / cron); --interval repeats it in a terminal.
   cloudexpect http -c expect.toml [--target ADDR[:PORT] ...] [--only NAME ...] [--profile NAME] [--json]
       From outside: status, content, certificate and time of each [[http]] URL; per machine with
       `vms = ...` or --target (the gate of a rolling update).
@@ -254,6 +257,14 @@ def cmd_lb(args, clients=None) -> Report:
     return lb.run(cfg, clients or boto3_factory(args.profile))
 
 
+def cmd_health(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .checks import health
+
+    cfg = load(args.config)
+    return health.run(cfg, clients or boto3_factory(args.profile), args.only)
+
+
 def cmd_http(args, clients=None) -> Report:
     from .checks import http
 
@@ -371,6 +382,37 @@ def cmd_init(args) -> int:
     return 0
 
 
+SLEEP = None   # tests replace it
+
+
+def _repeat(args) -> int:
+    """`--interval`: run, print, wait, again. Each run is a complete report with its time; the exit code is the
+    last run's. For schedules that must survive a logout or a reboot, use Jenkins or cron instead."""
+    import time
+    from .config import duration
+    try:
+        every = duration(args.interval, "--interval")
+    except ConfigError as e:
+        print(f"cloudexpect: {e}", file=sys.stderr)
+        return 2
+    if every < 1:
+        print("cloudexpect: --interval must be at least 1s", file=sys.stderr)
+        return 2
+    sleep = SLEEP or time.sleep
+    code, n = 0, 0
+    try:
+        while True:
+            n += 1
+            code = _emit(args, _once(args), compact=True)
+            if args.times and n >= args.times:
+                return code
+            if not args.json:
+                print(f"(next run in {args.interval}; Ctrl-C stops)\n", flush=True)
+            sleep(every)
+    except KeyboardInterrupt:
+        return code
+
+
 def _now() -> str:
     import datetime
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -426,6 +468,16 @@ def main(argv: list[str] | None = None) -> int:
     bp.add_argument("--profile", help="a read-only profile is enough")
     bp.add_argument("--json", action="store_true")
     bp.set_defaults(fn=cmd_lb)
+
+    hl = sub.add_parser("health", help="read-only: service health over the last window (5xx, p95, traffic)")
+    hl.add_argument("-c", "--config", required=True)
+    hl.add_argument("--only", action="append", metavar="NAME", help="only [health.NAME] (repeatable)")
+    hl.add_argument("--interval", metavar="DURATION",
+                    help="repeat every DURATION (30m, 1h, 90s) until Ctrl-C; for schedules, prefer Jenkins or cron")
+    hl.add_argument("--times", type=int, help="with --interval: stop after this many runs")
+    hl.add_argument("--profile", help="read-only for metrics; access logs need ssm:SendCommand")
+    hl.add_argument("--json", action="store_true", help="with --interval: one JSON line per run")
+    hl.set_defaults(fn=cmd_health)
 
     hp = sub.add_parser("http", help="from outside: status, content, certificate, time of each [[http]] URL")
     hp.add_argument("-c", "--config", required=True)
@@ -485,12 +537,18 @@ def main(argv: list[str] | None = None) -> int:
                          "SKILL.md), a section in AGENTS.md, or both. An existing expect.toml is kept")
     ip.set_defaults(fn=cmd_init, raw=True)
 
-    for sp_ in (lp, np, vp, bp, hp, pm, lp2, pp, app, dp):
+    for sp_ in (lp, np, vp, bp, hl, hp, pm, lp2, pp, app, dp):
         sp_.add_argument("--junit", metavar="FILE", help="also write the results as JUnit XML (for CI)")
 
     args = ap.parse_args(argv)
     if getattr(args, "raw", False):
         return args.fn(args)
+    if getattr(args, "interval", None):
+        return _repeat(args)
+    return _emit(args, _once(args))
+
+
+def _once(args) -> Report:
     try:
         rep = args.fn(args)
     except ConfigError as e:
@@ -498,13 +556,18 @@ def main(argv: list[str] | None = None) -> int:
         rep.add(Status.ERROR, "config", str(e))
     if not rep.checked_at:
         rep.checked_at = _now()
+    return rep
+
+
+def _emit(args, rep: Report, compact: bool = False) -> int:
     _sign_in_hints(rep, getattr(args, "profile", None) or os.environ.get("AWS_PROFILE"))
     if getattr(args, "junit", None):
         Path(args.junit).write_text(rep.to_junit(f"cloudexpect.{args.cmd}"))
     if args.json:
-        print(rep.to_json())
+        print(rep.to_json(compact))
     else:
         rep.render()
+    sys.stdout.flush()          # a run's report reaches the Jenkins console / the log at once
     return rep.exit_code
 
 

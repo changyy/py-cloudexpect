@@ -70,7 +70,7 @@ class Report:
             return 3
         return 0
 
-    def to_json(self) -> str:
+    def to_json(self, compact: bool = False) -> str:
         from ._version import __version__
 
         out = {"format": JSON_FORMAT, "tool": "cloudexpect", "version": __version__, "exit_code": self.exit_code}
@@ -79,7 +79,7 @@ class Report:
         if self.agreement:
             out["agreement"] = self.agreement
         out["results"] = [r.to_dict() for r in self.results]
-        return json.dumps(out, indent=2)
+        return json.dumps(out, separators=(",", ":")) if compact else json.dumps(out, indent=2)
 
     def to_junit(self, suite: str = "cloudexpect") -> str:
         """JUnit XML for CI (Jenkins, GitLab, GitHub): one test case per result.

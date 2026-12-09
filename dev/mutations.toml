@@ -153,3 +153,21 @@ why  = "probe: names from the file are checked before they reach a shell script 
 file = "src/cloudexpect/config.py"
 find = "        if not _PACKAGE.match(str(name)) or not _VERSION.match(str(ver)):"
 replace = "        if False:"
+
+[[mutation]]
+why  = "health: a 5xx share above max_5xx_percent is FAIL"
+file = "src/cloudexpect/checks/health.py"
+find = "    if pct > h.max_5xx_percent:"
+replace = "    if False:"
+
+[[mutation]]
+why  = "health: only log lines inside the window count (an old error must not fail a healthy service)"
+file = "src/cloudexpect/checks/health.py"
+find = "    if t < since:\n        continue"
+replace = "    if False:\n        continue"
+
+[[mutation]]
+why  = "health: 5xx from the load balancer itself count too, not only the targets'"
+file = "src/cloudexpect/checks/health.py"
+find = "judge(rep, h, where, req, t5 + e5,"
+replace = "judge(rep, h, where, req, t5,"

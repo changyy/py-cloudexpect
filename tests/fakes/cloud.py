@@ -367,6 +367,17 @@ class ELB:
                                              for t, s in self.groups[TargetGroupArn]["_t"].items()]}
 
 
+class CloudWatch:
+    """get_metric_data: the values the test set per metric name, in `metrics` (a list of values each)."""
+    def __init__(self):
+        self.metrics, self.queries = {}, []
+
+    def get_metric_data(self, MetricDataQueries, StartTime, EndTime):
+        self.queries.append((MetricDataQueries, StartTime, EndTime))
+        return {"MetricDataResults": [{"Id": q["Id"], "Values": list(self.metrics.get(q["MetricStat"]["Metric"]["MetricName"], []))}
+                                      for q in MetricDataQueries]}
+
+
 class SSM:
     """Parameters, and Run Command for the probe. A machine answers from its `_probe` state:
     {"pkg": {name: version | "-"}, "svc": {name: state}, "git": {path: (branch, commit, dirty) | "-"}};
@@ -402,6 +413,8 @@ class SSM:
         i = self._instance(InstanceId)
         if i.get("_status", "Success") != "Success":
             return {"Status": i["_status"], "StandardErrorContent": "fake: failed", "StandardOutputContent": ""}
+        if "_stdout" in i:                                             # what a script printed there
+            return {"Status": "Success", "StandardOutputContent": i["_stdout"]}
         st = i.get("_probe", {})
         out = [f"PKG\t{k}\t{v}" for k, v in st.get("pkg", {}).items()] + [f"SVC\t{k}\t{v}" for k, v in st.get("svc", {}).items()]
         for path, g in st.get("git", {}).items():
@@ -433,7 +446,8 @@ class Cloud:
         self.tagging_denied = False
         self.elbs = {}
         self.parameters = {}
-        self.ssm = SSM(self)          # SSM parameters, e.g. an image id published under a name
+        self.ssm = SSM(self)
+        self.cloudwatch = CloudWatch()          # SSM parameters, e.g. an image id published under a name
 
     def __call__(self, service, region):
         if service == "sts":
@@ -442,6 +456,8 @@ class Cloud:
             return self.elbs.setdefault(region, ELB(self.regions.setdefault(region, Region(region, self))))
         if service == "ssm":
             return self.ssm
+        if service == "cloudwatch":
+            return self.cloudwatch
         if service == "route53":
             return self.route53
         if service == "resourcegroupstaggingapi":
