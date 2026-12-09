@@ -1,6 +1,6 @@
 # Changelog
 
-## UNRELEASED
+## 1.20261209.1104632
 
 - `cloudexpect health -c expect.toml`: service health over the last `window`.
   - `[health.NAME]` reads CloudWatch metrics of an application load balancer (`lb`: requests, 5xx from the
