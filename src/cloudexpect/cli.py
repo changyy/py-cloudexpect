@@ -371,6 +371,11 @@ def cmd_init(args) -> int:
     return 0
 
 
+def _now() -> str:
+    import datetime
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 def _sign_in_hints(rep: Report, profile: str | None) -> None:
     """Not signed in: say the exact command, with the profile that was used."""
     for r in rep.results:
@@ -491,6 +496,8 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         rep = Report()
         rep.add(Status.ERROR, "config", str(e))
+    if not rep.checked_at:
+        rep.checked_at = _now()
     _sign_in_hints(rep, getattr(args, "profile", None) or os.environ.get("AWS_PROFILE"))
     if getattr(args, "junit", None):
         Path(args.junit).write_text(rep.to_junit(f"cloudexpect.{args.cmd}"))

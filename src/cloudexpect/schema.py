@@ -152,6 +152,25 @@ SCHEMA: dict = {
                 },
             },
         },
+        "health": {
+            "type": "object",
+            "description": ("service health over a recent window, checked by `cloudexpect health`: 5xx share, "
+                            "slow answers, traffic. Run it from Jenkins or cron; `--interval` repeats it by hand"),
+            "additionalProperties": {
+                "type": "object", "additionalProperties": False,
+                "properties": {
+                    "window": {"type": "string", "default": "30m", "description": "look back this long: 30m, 1h, 90s"},
+                    "lb": {"type": "string", "description": "a load balancer of [lb.*]: its CloudWatch metrics"},
+                    "access_log": {"type": "object", "additionalProperties": False, "required": ["vms", "path"],
+                                   "description": "the access log (combined format) on each machine, read through SSM",
+                                   "properties": {"vms": {"type": "string"}, "path": {"type": "string"}}},
+                    "max_5xx_percent": {"type": "number", "minimum": 0, "default": 1},
+                    "max_p95_ms": {"type": "integer", "minimum": 1, "description": "lb only: 95th percentile response time"},
+                    "min_requests": {"type": "integer", "minimum": 0, "default": 1,
+                                     "description": "fewer requests in the window is WARN (no traffic?)"},
+                },
+            },
+        },
         "http": {
             "type": "array",
             "description": ("checks from outside, run by `cloudexpect http` from where the users (or the deployment) "

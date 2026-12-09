@@ -121,27 +121,26 @@ def _summary(p: Probe, got: dict, kind: str) -> str:
                      f"{g.path} {got['git'][g.path][0]}@{got['git'][g.path][1][:7]}" for g in p.git)
 
 
-def run_group(rep: Report, where: str, group: VmGroup, machines: list[tuple[str, str]], ssm) -> None:
-    """machines: (instance id, label) of the running machines."""
-    p = group.probe
+def run_script(rep: Report, where: str, ssm, machines: list[tuple[str, str]], script_text: str, label: str,
+               comment: str = "cloudexpect probe (read-only)") -> dict[str, str]:
+    """Run a fixed script on the machines through SSM; {instance id: stdout} of those where it succeeded.
+    What goes wrong becomes ERROR results (where: f"{label} on <machine>")."""
     ids = [i for i, _ in machines]
-    labels = dict(machines)
+    names = dict(machines)
     try:
-        sent = ssm.send_command(InstanceIds=ids, DocumentName=DOCUMENT, TimeoutSeconds=60,
-                                Comment="cloudexpect probe (read-only)", Parameters={"commands": [script(p)]})
+        sent = ssm.send_command(InstanceIds=ids, DocumentName=DOCUMENT, TimeoutSeconds=60, Comment=comment,
+                                Parameters={"commands": [script_text]})
     except Exception as e:  # noqa: BLE001
-        code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code", "")
-        if code == "InvalidInstanceId":
+        if (getattr(e, "response", None) or {}).get("Error", {}).get("Code", "") == "InvalidInstanceId":
             rep.add(Status.ERROR, "probe.ssm", "a machine isn't reachable through SSM",
                     "Its SSM agent must be online, with an instance profile that allows SSM "
                     "(e.g. AmazonSSMManagedInstanceCore). Check: aws ssm describe-instance-information", where)
-            return
-        report_error(rep, where, "run the probe through SSM", e)
-        return
+            return {}
+        report_error(rep, where, "run a read-only script through SSM", e)
+        return {}
     cid = sent["Command"]["CommandId"]
-    pending = set(ids)
+    pending, outputs = set(ids), {}
     deadline = time.monotonic() + WAIT_SECONDS
-    outputs: dict[str, dict] = {}
     while pending:
         for iid in sorted(pending):
             try:
@@ -149,28 +148,39 @@ def run_group(rep: Report, where: str, group: VmGroup, machines: list[tuple[str,
             except Exception as e:  # noqa: BLE001
                 if (getattr(e, "response", None) or {}).get("Error", {}).get("Code", "") == "InvocationDoesNotExist":
                     continue                           # not registered yet, right after send_command
-                report_error(rep, where, "read the probe's result", e)
-                return
+                report_error(rep, where, "read the script's result", e)
+                return {}
             if inv.get("Status") in DONE:
                 outputs[iid] = inv
                 pending.discard(iid)
         if pending:
             if time.monotonic() > deadline:
                 for iid in sorted(pending):
-                    rep.add(Status.ERROR, "probe.ssm", f"no probe result from {labels[iid]} within {WAIT_SECONDS} s",
-                            f"Command {cid}: aws ssm get-command-invocation", f"probe {group.name} on {labels[iid]}")
+                    rep.add(Status.ERROR, "probe.ssm", f"no result from {names[iid]} within {WAIT_SECONDS} s",
+                            f"Command {cid}: aws ssm get-command-invocation", f"{label} on {names[iid]}")
                 break
             SLEEP(2)
+    done = {}
     for iid in ids:
         inv = outputs.get(iid)
         if inv is None:
             continue
-        w = f"probe {group.name} on {labels[iid]}"
         if inv.get("Status") != "Success":
-            rep.add(Status.ERROR, "probe.ssm", f"the probe didn't run: {inv.get('Status')}",
-                    (inv.get("StandardErrorContent") or "")[:500], w)
+            rep.add(Status.ERROR, "probe.ssm", f"the script didn't run: {inv.get('Status')}",
+                    (inv.get("StandardErrorContent") or "")[:500], f"{label} on {names[iid]}")
             continue
-        got = parse(inv.get("StandardOutputContent", ""))
+        done[iid] = inv.get("StandardOutputContent", "")
+    return done
+
+
+def run_group(rep: Report, where: str, group: VmGroup, machines: list[tuple[str, str]], ssm) -> None:
+    """machines: (instance id, label) of the running machines."""
+    p = group.probe
+    names = dict(machines)
+    label = f"probe {group.name}"
+    for iid, out in run_script(rep, where, ssm, machines, script(p), label).items():
+        w = f"{label} on {names[iid]}"
+        got = parse(out)
         for kind, problems in compare(p, got).items():
             if not {"package": p.packages, "service": p.services, "git": p.git}[kind]:
                 continue

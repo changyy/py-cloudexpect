@@ -52,6 +52,14 @@
     min_azs   = 2                       # healthy targets in at least this many AZs
     # type = "application" | "network", target_group = "web-tg" (default: all of the load balancer's)
 
+    [health.web]                        # service health over a recent window: `cloudexpect health`
+    window   = "30m"                    # look back this long (s, m, h); default 30m
+    lb       = "web"                    # optional: CloudWatch metrics of [lb.web]
+    access_log = { vms = "web", path = "/var/log/nginx/access.log" }   # optional: on each machine via SSM
+    max_5xx_percent = 1                 # FAIL above it; default 1
+    max_p95_ms = 1500                   # optional, lb only: FAIL above it
+    min_requests = 1                    # fewer → WARN (no traffic?); default 1
+
     [[http]]                            # from outside: `cloudexpect http`
     name     = "home"                   # optional, defaults to the URL
     url      = "https://www.example.com/health"
@@ -168,6 +176,23 @@ class LoadBalancer:
 
 
 @dataclass
+class AccessLog:
+    vms: str
+    path: str
+
+
+@dataclass
+class Health:
+    name: str
+    window_s: int = 1800
+    lb: str = ""
+    access_log: AccessLog | None = None
+    max_5xx_percent: float = 1.0
+    max_p95_ms: int | None = None
+    min_requests: int = 1
+
+
+@dataclass
 class HttpCheck:
     name: str
     url: str
@@ -206,6 +231,7 @@ class Config:
     vms: dict[str, VmGroup] = field(default_factory=dict)
     http: list[HttpCheck] = field(default_factory=list)
     lbs: dict[str, LoadBalancer] = field(default_factory=dict)
+    health: dict[str, Health] = field(default_factory=dict)
     lint_known_keys: list[str] = field(default_factory=list)
     lint_ignore: list[str] = field(default_factory=list)   # "CE105" or "CE105:<glob relative to this file>"
     agreement: dict = field(default_factory=dict)          # who agreed, when, why
@@ -291,6 +317,9 @@ def parse(raw: dict, path: Path | None = None) -> Config:
 
     for name, v in raw.get("lb", {}).items():
         cfg.lbs[name] = _load_balancer(name, v, cfg)
+
+    for name, h in raw.get("health", {}).items():
+        cfg.health[name] = _health(name, h, cfg)
 
     for i, h in enumerate(_list(raw.get("http"))):
         cfg.http.append(_http_check(i, h, cfg, base))
@@ -422,6 +451,46 @@ def _load_balancer(name: str, v: dict, cfg: Config) -> LoadBalancer:
                         listeners, vms, str(v.get("target_group", "")),
                         _whole(f"{where}.min_healthy", v.get("min_healthy", default)),
                         _whole(f"{where}.min_azs", v.get("min_azs", 1)))
+
+
+def duration(text, where: str = "duration") -> int:
+    """"30m" -> 1800; "90s", "1h", "2h30m" too; a bare number is seconds."""
+    if isinstance(text, int) and not isinstance(text, bool):
+        return text
+    m = re.fullmatch(r"\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s?)?\s*", str(text))
+    if not m or not any(m.groups()):
+        raise ConfigError(f"{where} must be a duration like 30m, 1h, 90s, got {text!r}")
+    h, mi, se = (int(x) if x else 0 for x in m.groups())
+    return h * 3600 + mi * 60 + se
+
+
+def _health(name: str, h: dict, cfg: Config) -> Health:
+    where = f"health.{name}"
+    window = duration(h.get("window", "30m"), f"{where}.window")
+    if window < 60 or window % 60:
+        raise ConfigError(f"{where}.window must be whole minutes, at least 1m (got {window} s)")
+    lb = str(h.get("lb", ""))
+    if lb and lb not in cfg.lbs:
+        raise ConfigError(f"{where}.lb must name a load balancer of [lb.*], got {lb!r}")
+    log = None
+    if h.get("access_log") is not None:
+        a = h["access_log"]
+        if not isinstance(a, dict) or a.get("vms") not in cfg.vms:
+            raise ConfigError(f"{where}.access_log.vms must name a group of [vms.*]")
+        if not _PATH.match(str(a.get("path", ""))) or ".." in str(a.get("path", "")):
+            raise ConfigError(f"{where}.access_log.path must be an absolute plain path")
+        log = AccessLog(a["vms"], str(a["path"]))
+    if not lb and not log:
+        raise ConfigError(f"{where} needs a source: lb, access_log, or both")
+    try:
+        max5 = float(h.get("max_5xx_percent", 1))
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"{where}.max_5xx_percent must be a number") from e
+    p95 = h.get("max_p95_ms")
+    if p95 is not None and not lb:
+        raise ConfigError(f"{where}.max_p95_ms needs lb (access logs in the combined format have no response time)")
+    return Health(name, window, lb, log, max5, None if p95 is None else _whole(f"{where}.max_p95_ms", p95, 1),
+                  _whole(f"{where}.min_requests", h.get("min_requests", 1)))
 
 
 def _http_check(i: int, h: dict, cfg: Config, base: Path) -> HttpCheck:

@@ -43,6 +43,7 @@ class Result:
 class Report:
     results: list[Result] = field(default_factory=list)
     agreement: dict = field(default_factory=dict)   # [agreement] of the expectation file, shown in reports
+    checked_at: str = ""                            # ISO time of the check (set by the CLI), for logs
 
     def add(self, status: Status, check: str, message: str, hint: str = "", where: str = "") -> Result:
         for r in self.results:
@@ -73,6 +74,8 @@ class Report:
         from ._version import __version__
 
         out = {"format": JSON_FORMAT, "tool": "cloudexpect", "version": __version__, "exit_code": self.exit_code}
+        if self.checked_at:
+            out["checked_at"] = self.checked_at
         if self.agreement:
             out["agreement"] = self.agreement
         out["results"] = [r.to_dict() for r in self.results]
@@ -84,7 +87,8 @@ class Report:
         import xml.etree.ElementTree as ET
 
         counts = {s: self.count(s) for s in Status}
-        ts = ET.Element("testsuite", name=suite, tests=str(len(self.results)),
+        extra = {"timestamp": self.checked_at[:19]} if self.checked_at else {}
+        ts = ET.Element("testsuite", name=suite, tests=str(len(self.results)), **extra,
                         failures=str(counts[Status.FAIL]), errors=str(counts[Status.ERROR]),
                         skipped=str(counts[Status.TODO]))
         if self.agreement.get("summary"):
@@ -110,6 +114,8 @@ class Report:
         if color is None:
             color = hasattr(stream, "isatty") and stream.isatty()
         paint = {Status.PASS: "32", Status.WARN: "33", Status.TODO: "33", Status.FAIL: "31", Status.ERROR: "31"}
+        if self.checked_at:
+            stream.write(f"Checked: {self.checked_at}\n")
         if self.agreement:
             a = self.agreement
             by = ", ".join(a["agreed_by"]) if isinstance(a.get("agreed_by"), list) else a.get("agreed_by", "")
