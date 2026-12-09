@@ -146,3 +146,27 @@ def test_junit_flag_writes_the_file(tmp_path):
     assert main(["lint", str(ROOT / "tests/fixtures/null-and.json"), "--junit", str(out)]) == 1
     ts = ET.parse(out).getroot()
     assert ts.get("name") == "cloudexpect.lint" and ts.get("failures") == "1"
+
+
+def test_signed_out_says_the_exact_login_command(tmp_path, capsys, monkeypatch):
+    from cloudexpect import cli
+    from cloudexpect.result import Report, Status
+
+    def signed_out(args):
+        rep = Report()
+        rep.add(Status.ERROR, "aws.sign-in", "not signed in: Token has expired", "Sign in", "identity")
+        return rep
+    cfg = tmp_path / "expect.toml"
+    cfg.write_text('[network.sites.a]\nregion = "r-a"\ncidr = "10.0.0.0/16"\n')
+    monkeypatch.setattr(cli, "cmd_network", signed_out)
+    assert cli.main(["network", "-c", str(cfg), "--profile", "lab-ro"]) == 2
+    assert "Run: aws sso login --profile lab-ro" in capsys.readouterr().out
+
+
+def test_perms_sign_in_hint_uses_the_as_profile():
+    from cloudexpect.cli import _sign_in_hints
+    from cloudexpect.result import Report, Status
+    rep = Report()
+    rep.add(Status.ERROR, "aws.sign-in", "not signed in", "", "permissions.readonly as lab-ro")
+    _sign_in_hints(rep, None)
+    assert "aws sso login --profile lab-ro" in rep.results[0].hint

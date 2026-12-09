@@ -370,6 +370,17 @@ def cmd_init(args) -> int:
     return 0
 
 
+def _sign_in_hints(rep: Report, profile: str | None) -> None:
+    """Not signed in: say the exact command, with the profile that was used."""
+    for r in rep.results:
+        if r.check != "aws.sign-in":
+            continue
+        p = r.where.split(" as ", 1)[1] if " as " in r.where else profile    # perms: "permissions.X as PROFILE"
+        login = f"aws sso login --profile {p}" if p else "aws sso login --profile <profile>"
+        r.hint = (f"Run: {login}\n(add --use-device-code where no browser opens), then run this again. "
+                  "If you don't use IAM Identity Center, refresh the credentials of that profile instead.")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="cloudexpect", description=__doc__.split("\n\n")[0])
     ap.add_argument("--version", action="version", version=f"cloudexpect {__version__}")
@@ -476,6 +487,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         rep = Report()
         rep.add(Status.ERROR, "config", str(e))
+    _sign_in_hints(rep, getattr(args, "profile", None) or os.environ.get("AWS_PROFILE"))
     if getattr(args, "junit", None):
         Path(args.junit).write_text(rep.to_junit(f"cloudexpect.{args.cmd}"))
     if args.json:
