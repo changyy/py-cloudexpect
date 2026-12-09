@@ -13,6 +13,8 @@ Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
   - Redirects are not followed.
   - `vms = "web"` asks each running machine of the group at its private IP; `--target ADDR[:PORT]` asks one
     address (a load balancer's DNS name, or `127.0.0.1:8081` through an SSM port forward).
+- Not signed in now says the exact command: `aws sso login --profile <the profile used>`.
+- `apply` without a usable plan file is an ERROR (exit 2), not a traceback.
     Both keep the URL's Host and TLS name: the gate of a rolling update.
 
 ## 1.20261209.1013132
