@@ -23,6 +23,9 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
    outside: status, content, certificate). During a rolling update, `--target <machine>` must exit 0
    before the next machine is touched.
 
+   If it has `[health.*]`: `cloudexpect health -c {expect}` (5xx share, response time, traffic over the
+   last window). For a schedule, suggest Jenkins or cron (see the README), not a terminal loop.
+
    `cloudexpect leftovers -c {expect} --profile <read-only profile>` shows tagged resources the agreement
    doesn't describe.
 4. **Report** each result as it is:

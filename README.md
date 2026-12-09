@@ -46,6 +46,7 @@ with a build identity and a person's yes.
 | 13 | Machines as agreed | `vms`: count, instance type, image (a machine from an older image is `FAIL`), IMDSv2, spread over AZs, EC2 status checks |
 | 14 | From outside, per machine | `http`: status, content (the version being rolled out), certificate days left, time; each machine of a `[vms]` group, or `--target` |
 | 15 | Load balancers for zero downtime | `lb`: listeners exactly as agreed, healthy targets in enough AZs, every machine a target, and how many can be taken out for an update |
+| 16 | Service health on a schedule | `health`: 5xx share, p95 and traffic over the last window, from load balancer metrics and access logs; once for Jenkins / cron, or `--interval 30m` |
 
 ---
 
@@ -432,6 +433,64 @@ cloudexpect http -c expect.toml --target 127.0.0.1:8081
 
 An internal load balancer (`scheme = "internal"`) is only reachable from inside the VPC too, either from
 a runner there or through a port forward to a machine that can reach it.
+
+### 8d. Service health (`health`), every 30 minutes
+
+```toml
+[health.web]
+window = "30m"                                   # look back this long
+lb = "web"                                       # CloudWatch metrics of [lb.web] (application load balancer)
+access_log = { vms = "web", path = "/var/log/nginx/access.log" }   # and/or each machine's log, via SSM
+max_5xx_percent = 1                              # FAIL above it
+max_p95_ms = 1500                                # FAIL above it (lb only)
+min_requests = 1                                 # fewer: WARN (no traffic?)
+```
+
+```bash
+cloudexpect health -c expect.toml --profile my-readonly            # once: for Jenkins / cron
+cloudexpect health -c expect.toml --interval 30m                   # by hand: again every 30 minutes, Ctrl-C stops
+cloudexpect health -c expect.toml --interval 5m --times 6 --json   # one JSON line per run
+```
+
+- **From the load balancer** (CloudWatch): requests, 5xx from the targets and from the load balancer
+  itself, and the 95th percentile response time.
+- **From each machine's access log** (combined format: nginx, Apache): requests and 5xx in the window,
+  counted on the machine by a fixed read-only script (python3), through SSM. One bad machine is named on
+  its own.
+- **Every report starts with `Checked: <time>`** (and `checked_at` in `--json`, `timestamp` in
+  `--junit`), so a log of runs reads as a timeline.
+
+**On a schedule: Jenkins or cron, not `--interval`.** They survive a logout or a reboot, keep each run's
+log, and alert.
+
+```groovy
+// Jenkins: every 30 minutes; the build history is the health history
+pipeline {
+  agent any
+  triggers { cron('H/30 * * * *') }
+  stages {
+    stage('Health') {
+      steps {
+        script {
+          def rc = sh(returnStatus: true,
+                      script: 'cloudexpect health -c expect.toml --profile ops-readonly --junit health.xml')
+          junit allowEmptyResults: true, testResults: 'health.xml'   // per check and machine
+          if (rc == 1 || rc == 3) { currentBuild.result = 'UNSTABLE' }  // FAIL / TODO
+          if (rc == 2) { error('health could not be checked') }         // ERROR: sign-in, permission
+        }
+      }
+    }
+  }
+}
+```
+
+```cron
+# crontab: one JSON line per run, appended; grep / jq read it as a timeline
+*/30 * * * * cd /srv/ops && cloudexpect health -c expect.toml --profile ops-readonly --json >> /var/log/cloudexpect-health.jsonl 2>&1
+```
+
+Needs `cloudwatch:GetMetricData` and `elasticloadbalancing:DescribeLoadBalancers` (lb), and
+`ssm:SendCommand` + `ssm:GetCommandInvocation` (access_log).
 
 ### 9. In CI (Jenkins, GitLab, GitHub)
 

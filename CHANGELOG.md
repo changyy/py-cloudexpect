@@ -2,6 +2,14 @@
 
 ## UNRELEASED
 
+- `cloudexpect health -c expect.toml`: service health over the last `window`.
+  - `[health.NAME]` reads CloudWatch metrics of an application load balancer (`lb`: requests, 5xx from the
+    targets and from the load balancer, p95) and/or each machine's access log through SSM (`access_log`,
+    combined format).
+  - Checks `max_5xx_percent`, `max_p95_ms` and `min_requests`.
+  - Runs once for Jenkins / cron (examples in the README); `--interval 30m [--times N]` repeats it in a
+    terminal (`--json`: one line per run).
+- Every report carries its time: `Checked:` at the top, `checked_at` in `--json`, `timestamp` in `--junit`.
 - PROVIDERS.md, the design for providers other than AWS, as a guide for contributors:
   - layers (adapter → neutral facts → shared rules);
   - capabilities per provider (AWS implemented; GCP, Linode, DigitalOcean and Cloudflare planned);
