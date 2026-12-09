@@ -147,8 +147,14 @@ def cmd_apply(args, clients=None) -> Report:
     from .checks import network
 
     rep = Report()
-    saved = json.loads(Path(args.plan).read_text())
-    cfg_path = Path(saved["config"])
+    try:
+        saved = json.loads(Path(args.plan).read_text())
+        cfg_path = Path(saved["config"])
+        saved["config_sha256"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        rep.add(Status.ERROR, "apply.plan", f"no usable plan in {args.plan}: {type(e).__name__}",
+                "Make one first: cloudexpect plan -c expect.toml --out plan.json (a plan that failed saves nothing).")
+        return rep
     if not cfg_path.exists() or _sha256(cfg_path) != saved["config_sha256"]:
         rep.add(Status.ERROR, "apply.stale", f"{cfg_path} changed since the plan was made (or is gone): not applying",
                 "Plan again, look at it, then apply the new plan.")

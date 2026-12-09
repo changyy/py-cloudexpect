@@ -260,3 +260,12 @@ def test_plan_shows_the_estimate_and_the_cap_refuses(tmp_path):
     assert not out.exists()                                            # no plan saved, so nothing to apply
     cfg.write_text(AGREEMENT.replace("[target]", "[target]\nmax_monthly_usd = 0"))   # one site, no zone: USD 0
     assert plan(cfg, out, cloud).exit_code == 3
+
+
+@pytest.mark.parametrize("content", [None, "not json", '{"config": "x"}'])
+def test_apply_without_a_usable_plan_is_error_not_a_crash(tmp_path, content):
+    out = tmp_path / "plan.json"
+    if content is not None:
+        out.write_text(content)
+    rep = apply(out, Cloud())
+    assert rep.exit_code == 2 and rep.results[0].check == "apply.plan"
