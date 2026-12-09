@@ -311,6 +311,30 @@ machines `[vms.*]` describes.
 Needs `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, and `ec2:DescribeImages` (`name`) or
 `ssm:GetParameter` (`ssm`).
 
+#### On each machine (`vms --probe`, opt-in)
+
+```toml
+[vms.web.probe]
+packages = { nginx = "1.24*", my-app = "2.3.1" }    # deb (or rpm) version; * matches anything
+services = ["nginx", "php8.4-fpm"]                  # must be active
+git = [ { path = "/srv/app", branch = "main", commit = "abc1234" } ]   # and no local edits (clean = true)
+```
+
+```bash
+cloudexpect vms -c expect.toml --probe --profile my-ssm-profile
+```
+
+- **How it reads:** through SSM Run Command (`AWS-RunShellScript`). The commands are fixed in
+  cloudexpect: `dpkg-query -W` (or `rpm -q`), `systemctl is-active`, `git rev-parse` /
+  `git status --porcelain`. The file only names packages, services and paths, which are refused unless
+  they're plain names (no `;`, `$()`, spaces in names, `..`) and quoted as well.
+- **Results, per machine:**
+  - another package version (a machine the deploy missed), a service that isn't active, or a checkout on
+    another branch / commit or with local edits → `FAIL`;
+  - a machine SSM can't reach → `ERROR`.
+- **Opt-in:** `ssm:SendCommand` can run any command, so `--probe` is off by default and its identity is
+  your choice.
+
 ### 8b2. Load balancers (`lb`, read-only)
 
 ```toml
@@ -498,7 +522,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | `vms`: machines, image, AZ spread, `min_healthy` | ✅ |
 | `http`: status, content, certificate days left, per machine for rolling updates | ✅ |
 | `lb`: load balancer and target group, enough healthy targets in ≥ 2 AZs | ✅ |
-| `--probe` (opt-in, read-only through SSM): deb versions, git checkout, services running | ⬜ |
+| `--probe` (opt-in, read-only through SSM): deb versions, git checkout, services running | ✅ |
 | `plan` marks steps that may interrupt traffic | ⬜ |
 
 cloudexpect doesn't deploy software. Your deployment flow does, and cloudexpect checks each step against

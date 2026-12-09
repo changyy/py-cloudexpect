@@ -67,7 +67,7 @@ def _instances(rep: Report, where: str, cfg: Config, group: VmGroup, vpc: str, e
             return sorted(found, key=lambda i: i["InstanceId"])
 
 
-def check_group(rep: Report, cfg: Config, group: VmGroup, clients) -> None:
+def check_group(rep: Report, cfg: Config, group: VmGroup, clients, probe: bool = False) -> None:
     site = cfg.sites[group.site]
     where = f"vms {group.name} (site {site.name}, {site.region})"
     ec2 = clients("ec2", site.region)
@@ -135,6 +135,11 @@ def check_group(rep: Report, cfg: Config, group: VmGroup, clients) -> None:
     else:
         rep.add(Status.PASS, "vms.spread", spread, where=where)
 
+    if probe and group.probe:
+        from . import probe as probe_mod
+        probe_mod.run_group(rep, where, group, [(i["InstanceId"], _label(i)) for i in running if i["State"]["Name"] == "running"],
+                            clients("ssm", site.region))
+
     need = group.count if group.min_healthy is None else group.min_healthy
     st = _call(rep, where, "read instance status", ec2.describe_instance_status,
                InstanceIds=[i["InstanceId"] for i in running], IncludeAllInstances=True)
@@ -158,8 +163,11 @@ def check_group(rep: Report, cfg: Config, group: VmGroup, clients) -> None:
         rep.add(Status.FAIL, "vms.healthy", msg, "\n".join(sick + [f"{i}: still starting" for i in starting]), where)
 
 
-def run(cfg: Config, clients) -> Report:
+def run(cfg: Config, clients, probe: bool = False) -> Report:
     rep = Report(agreement=cfg.agreement)
+    if probe and not any(g.probe for g in cfg.vms.values()):
+        rep.add(Status.ERROR, "config", "--probe, but no [vms.*.probe] in the expectation file", "See: cloudexpect schema")
+        return rep
     if not cfg.vms:
         rep.add(Status.ERROR, "config", "no [vms.*] in the expectation file", "See: cloudexpect schema")
         return rep
@@ -173,7 +181,7 @@ def run(cfg: Config, clients) -> Report:
                     "Use the profile of the agreed account", "identity")
             return rep
         for group in cfg.vms.values():
-            check_group(rep, cfg, group, clients)
+            check_group(rep, cfg, group, clients, probe)
     except Stop:
         pass
     return rep

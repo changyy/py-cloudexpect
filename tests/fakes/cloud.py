@@ -368,8 +368,45 @@ class ELB:
 
 
 class SSM:
+    """Parameters, and Run Command for the probe. A machine answers from its `_probe` state:
+    {"pkg": {name: version | "-"}, "svc": {name: state}, "git": {path: (branch, commit, dirty) | "-"}};
+    `_managed = False` means no SSM agent; `_status` overrides the command's status (e.g. "Failed")."""
     def __init__(self, cloud):
         self.cloud = cloud
+        self.commands = {}
+        self.sent = []
+
+    def _instance(self, iid):
+        for r in self.cloud.regions.values():
+            if iid in r.instances:
+                return r.instances[iid]
+        return None
+
+    def send_command(self, InstanceIds, DocumentName, Parameters, TimeoutSeconds=None, Comment=""):
+        for iid in InstanceIds:
+            i = self._instance(iid)
+            if i is None or not i.get("_managed", True):
+                raise ApiError("InvalidInstanceId", "Instances not in a valid state for account")
+        cid = f"cmd-{next(_ids):08x}"
+        self.commands[cid] = {"ids": list(InstanceIds), "polls": {}}
+        self.sent.append((DocumentName, Parameters["commands"][0]))
+        return {"Command": {"CommandId": cid}}
+
+    def get_command_invocation(self, CommandId, InstanceId):
+        c = self.commands[CommandId]
+        n = c["polls"][InstanceId] = c["polls"].get(InstanceId, 0) + 1
+        if n == 1:
+            raise ApiError("InvocationDoesNotExist", "not yet")        # as AWS, right after send_command
+        if n == 2:
+            return {"Status": "InProgress"}
+        i = self._instance(InstanceId)
+        if i.get("_status", "Success") != "Success":
+            return {"Status": i["_status"], "StandardErrorContent": "fake: failed", "StandardOutputContent": ""}
+        st = i.get("_probe", {})
+        out = [f"PKG\t{k}\t{v}" for k, v in st.get("pkg", {}).items()] + [f"SVC\t{k}\t{v}" for k, v in st.get("svc", {}).items()]
+        for path, g in st.get("git", {}).items():
+            out.append(f"GIT\t{path}\t{g}" if isinstance(g, str) else f"GIT\t{path}\t{g[0]}\t{g[1]}\t{g[2]}")
+        return {"Status": "Success", "StandardOutputContent": "\n".join(out) + "\n"}
 
     def get_parameter(self, Name):
         if Name not in self.cloud.parameters:
@@ -395,7 +432,8 @@ class Cloud:
         self.route53 = Route53(self)
         self.tagging_denied = False
         self.elbs = {}
-        self.parameters = {}          # SSM parameters, e.g. an image id published under a name
+        self.parameters = {}
+        self.ssm = SSM(self)          # SSM parameters, e.g. an image id published under a name
 
     def __call__(self, service, region):
         if service == "sts":
@@ -403,7 +441,7 @@ class Cloud:
         if service == "elbv2":
             return self.elbs.setdefault(region, ELB(self.regions.setdefault(region, Region(region, self))))
         if service == "ssm":
-            return SSM(self)
+            return self.ssm
         if service == "route53":
             return self.route53
         if service == "resourcegroupstaggingapi":

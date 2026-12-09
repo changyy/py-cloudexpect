@@ -109,6 +109,24 @@ SCHEMA: dict = {
                     "imdsv2": {"type": "boolean", "default": True, "description": "metadata tokens required"},
                     "select": {"type": "object", "additionalProperties": {"type": "string"},
                                "description": "tags picking these machines out (default: Role = <group name>)"},
+                    "probe": {
+                        "type": "object", "additionalProperties": False,
+                        "description": ("on each running machine, read-only through SSM, only with "
+                                        "`cloudexpect vms --probe`: the commands are fixed, the file only names things"),
+                        "properties": {
+                            "packages": {"type": "object", "additionalProperties": {"type": "string"},
+                                         "description": "package = version (deb, or rpm); * matches anything"},
+                            "services": {**_STR_LIST, "description": "systemd units that must be active"},
+                            "git": {"type": "array", "items": {
+                                "type": "object", "additionalProperties": False, "required": ["path"],
+                                "properties": {
+                                    "path": {"type": "string", "description": "absolute path of the checkout"},
+                                    "branch": {"type": "string"},
+                                    "commit": {"type": "string", "description": "sha, 7 to 40 hex digits"},
+                                    "clean": {"type": "boolean", "default": True, "description": "no local edits"},
+                                }}},
+                        },
+                    },
                 },
             },
         },

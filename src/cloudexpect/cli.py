@@ -4,8 +4,9 @@
       Offline: lint policy documents; with -c also check [permissions.*] expectations.
   cloudexpect network -c expect.toml [--profile NAME] [--json]
       Read-only: is the network as agreed?
-  cloudexpect vms -c expect.toml [--profile NAME] [--json]
-      Read-only: are the machines as agreed (count, type, image, IMDSv2, AZ spread, health)?
+  cloudexpect vms -c expect.toml [--probe] [--profile NAME] [--json]
+      Read-only: are the machines as agreed (count, type, image, IMDSv2, AZ spread, health)? With --probe,
+      also on each machine through SSM: package versions, services, git checkouts.
   cloudexpect lb -c expect.toml [--profile NAME] [--json]
       Read-only: load balancers as agreed (listeners, healthy targets in enough AZs, every machine a target).
   cloudexpect http -c expect.toml [--target ADDR[:PORT] ...] [--only NAME ...] [--profile NAME] [--json]
@@ -242,7 +243,7 @@ def cmd_vms(args, clients=None) -> Report:
     from .checks import vms
 
     cfg = load(args.config)
-    return vms.run(cfg, clients or boto3_factory(args.profile))
+    return vms.run(cfg, clients or boto3_factory(args.profile), getattr(args, "probe", False))
 
 
 def cmd_lb(args, clients=None) -> Report:
@@ -409,6 +410,9 @@ def main(argv: list[str] | None = None) -> int:
     vp = sub.add_parser("vms", help="read-only: are the machines as agreed (count, type, image, spread, health)?")
     vp.add_argument("-c", "--config", required=True)
     vp.add_argument("--profile", help="a read-only profile is enough")
+    vp.add_argument("--probe", action="store_true",
+                    help="also look on each running machine through SSM, read-only: [vms.*.probe] packages, services, "
+                         "git (needs ssm:SendCommand, so a profile allowed to run it)")
     vp.add_argument("--json", action="store_true")
     vp.set_defaults(fn=cmd_vms)
 

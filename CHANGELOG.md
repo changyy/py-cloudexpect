@@ -1,5 +1,14 @@
 # Changelog
 
+## UNRELEASED
+
+- `cloudexpect vms --probe`: on each running machine, read-only through SSM, `[vms.NAME.probe]` checks
+  `packages` (deb or rpm version, `*` allowed), `services` (active) and `git` checkouts (branch, commit, no
+  local edits).
+  - The commands are fixed in cloudexpect; names and paths from the file must be plain and are quoted.
+  - A machine the deploy missed, a stopped service or a hand-edited checkout is FAIL; a machine SSM can't
+    reach is ERROR.
+
 ## 1.20261209.1085059
 
 - `cloudexpect lb -c expect.toml`: load balancers as agreed, read-only. `[lb.NAME]` gives the site, `name`,

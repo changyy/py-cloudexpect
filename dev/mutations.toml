@@ -135,3 +135,21 @@ why  = "a running machine left out of the load balancer (after an update) is FAI
 file = "src/cloudexpect/checks/lb.py"
 find = "left_out = [running[i] for i in sorted(running) if i not in states]"
 replace = "left_out = []"
+
+[[mutation]]
+why  = "probe: a package at another version (a machine the deploy missed) is FAIL"
+file = "src/cloudexpect/checks/probe.py"
+find = "        elif not _version_ok(want, have):"
+replace = "        elif False:"
+
+[[mutation]]
+why  = "probe: local edits in a checkout (clean, the default) are FAIL"
+file = "src/cloudexpect/checks/probe.py"
+find = "        if g.clean and dirty:"
+replace = "        if False:"
+
+[[mutation]]
+why  = "probe: names from the file are checked before they reach a shell script on the machines"
+file = "src/cloudexpect/config.py"
+find = "        if not _PACKAGE.match(str(name)) or not _VERSION.match(str(ver)):"
+replace = "        if False:"

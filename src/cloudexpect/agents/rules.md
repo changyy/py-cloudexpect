@@ -17,7 +17,8 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
    - `cloudexpect perms -c {expect} --as NAME=PROFILE` (what is deployed for that identity, against the files).
 
    If the file has `[vms.*]`: `cloudexpect vms -c {expect} --profile <read-only profile>` (count, type,
-   image, AZ spread, health of the machines). If it has `[lb.*]`: `cloudexpect lb -c {expect} --profile
+   image, AZ spread, health of the machines). `--probe` (only if the file has `[vms.*.probe]` and the user
+   wants it) also looks on each machine through SSM: package versions, services, git checkouts. If it has `[lb.*]`: `cloudexpect lb -c {expect} --profile
    <read-only profile>` (listeners, healthy targets, how many can go out for an update). If it has `[[http]]`: `cloudexpect http -c {expect}` (from
    outside: status, content, certificate). During a rolling update, `--target <machine>` must exit 0
    before the next machine is touched.

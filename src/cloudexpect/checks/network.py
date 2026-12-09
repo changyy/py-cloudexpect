@@ -20,17 +20,22 @@ def _call(rep: Report, where: str, what: str, fn, **kw):
     try:
         return fn(**kw)
     except Exception as e:  # noqa: BLE001 - every AWS error becomes a result
-        kind = classify(e)
-        if kind == "sign-in":
-            rep.add(Status.ERROR, "aws.sign-in", f"not signed in: {short(e)}", SIGN_IN_HINT, where)
-            raise Stop from e
-        if kind == "denied":
-            action, layer, todo = explain_denied(e)
-            msg = f"cannot {what}: {action or 'the call'} refused" + (f" ({layer})" if layer else "")
-            rep.add(Status.ERROR, "aws.denied", msg, todo + "\nCheck again afterwards; nothing was concluded about the cloud.", where)
-        else:
-            rep.add(Status.ERROR, "aws.call", f"cannot {what}: {short(e)}", "", where)
+        report_error(rep, where, what, e)
         return None
+
+
+def report_error(rep: Report, where: str, what: str, e: Exception) -> None:
+    """An AWS error as a result: not signed in (and Stop), refused (naming action and layer), or other."""
+    kind = classify(e)
+    if kind == "sign-in":
+        rep.add(Status.ERROR, "aws.sign-in", f"not signed in: {short(e)}", SIGN_IN_HINT, where)
+        raise Stop from e
+    if kind == "denied":
+        action, layer, todo = explain_denied(e)
+        msg = f"cannot {what}: {action or 'the call'} refused" + (f" ({layer})" if layer else "")
+        rep.add(Status.ERROR, "aws.denied", msg, todo + "\nCheck again afterwards; nothing was concluded about the cloud.", where)
+    else:
+        rep.add(Status.ERROR, "aws.call", f"cannot {what}: {short(e)}", "", where)
 
 
 def _tag_filters(tags: dict[str, str]) -> list[dict]:

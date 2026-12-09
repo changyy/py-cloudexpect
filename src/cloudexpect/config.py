@@ -37,6 +37,11 @@
     imdsv2   = true                     # default: tokens required
     select   = { Role = "web" }         # optional (default: Role = <name>): tags that pick these machines
 
+    [vms.web.probe]                     # on each machine, read-only, only with `cloudexpect vms --probe`
+    packages = { nginx = "1.24*" }      # deb (or rpm) version; * matches anything
+    services = ["nginx"]                # systemctl is-active
+    git      = [ { path = "/srv/app", branch = "main", commit = "abc1234" } ]   # clean = true by default
+
     [lb.web]                            # a load balancer: checked (`cloudexpect lb`), not built
     site      = "a"
     name      = "web-alb"               # its name in AWS
@@ -70,6 +75,7 @@ from __future__ import annotations
 import datetime
 import difflib
 import ipaddress
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -118,6 +124,21 @@ class Image:
 
 
 @dataclass
+class GitCheckout:
+    path: str
+    branch: str = ""
+    commit: str = ""            # full or abbreviated (7+) sha
+    clean: bool = True          # no local edits
+
+
+@dataclass
+class Probe:
+    packages: dict[str, str] = field(default_factory=dict)
+    services: list[str] = field(default_factory=list)
+    git: list[GitCheckout] = field(default_factory=list)
+
+
+@dataclass
 class VmGroup:
     name: str
     site: str
@@ -128,6 +149,7 @@ class VmGroup:
     min_healthy: int | None = None
     imdsv2: bool = True
     select: dict[str, str] = field(default_factory=dict)
+    probe: Probe | None = None
 
 
 @dataclass
@@ -329,8 +351,47 @@ def _vm_group(name: str, v: dict, cfg: Config) -> VmGroup:
     if min_healthy is not None and min_healthy > count:
         raise ConfigError(f"{where}.min_healthy ({min_healthy}) is more than count ({count})")
     select = {str(k): str(x) for k, x in (v.get("select") or {"Role": name}).items()}
+    probe = _probe(f"{where}.probe", v["probe"]) if v.get("probe") is not None else None
     return VmGroup(name, v["site"], count, str(v.get("type", "")), image, min_azs, min_healthy,
-                   bool(v.get("imdsv2", True)), select)
+                   bool(v.get("imdsv2", True)), select, probe)
+
+
+# What a probe may name. They end up in a shell script on the machines, so only plain names and paths;
+# they are quoted as well.
+_PACKAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._-]*$")
+_SERVICE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._-]*$")
+_PATH = re.compile(r"^/[A-Za-z0-9._@/-]*$")
+_VERSION = re.compile(r"^[A-Za-z0-9.+~:*_-]+$")
+_REF = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def _probe(where: str, p) -> Probe:
+    if not isinstance(p, dict):
+        raise ConfigError(f"{where} must be a table")
+    pkgs = p.get("packages") or {}
+    if not isinstance(pkgs, dict):
+        raise ConfigError(f"{where}.packages must be a table: name = \"version\"")
+    out = Probe()
+    for name, ver in pkgs.items():
+        if not _PACKAGE.match(str(name)) or not _VERSION.match(str(ver)):
+            raise ConfigError(f"{where}.packages: {name!r} = {ver!r} is not a plain package name and version")
+        out.packages[str(name)] = str(ver)
+    for svc in _list(p.get("services")):
+        if not _SERVICE.match(str(svc)):
+            raise ConfigError(f"{where}.services: {svc!r} is not a plain service name")
+        out.services.append(str(svc))
+    for i, g in enumerate(_list(p.get("git"))):
+        if not isinstance(g, dict) or not _PATH.match(str(g.get("path", ""))) or ".." in str(g.get("path", "")):
+            raise ConfigError(f"{where}.git[{i}].path must be an absolute plain path")
+        branch, commit = str(g.get("branch", "")), str(g.get("commit", ""))
+        if branch and not _REF.match(branch):
+            raise ConfigError(f"{where}.git[{i}].branch {branch!r} is not a plain branch name")
+        if commit and not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+            raise ConfigError(f"{where}.git[{i}].commit must be a sha (7 to 40 hex digits), got {commit!r}")
+        out.git.append(GitCheckout(str(g["path"]), branch, commit.lower(), bool(g.get("clean", True))))
+    if not (out.packages or out.services or out.git):
+        raise ConfigError(f"{where} names nothing to look at: packages, services or git")
+    return out
 
 
 def _whole(where: str, v, minimum: int = 0) -> int:
