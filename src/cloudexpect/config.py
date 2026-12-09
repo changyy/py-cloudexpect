@@ -7,7 +7,7 @@
     reason    = "Rehearse the network before production"
 
     [target]
-    provider  = "aws"                   # default; the only one implemented so far (GCP planned)
+    provider  = "aws"                   # default; the only one implemented (others planned: PROVIDERS.md)
     regions   = ["ap-southeast-5", "ap-northeast-3"]   # optional guard rail: sites only in these
     expires   = 2026-12-31              # optional: tag ExpiresAt on what apply builds; warn after it
     max_monthly_usd = 5                 # optional: plan refuses when the estimate is above it
@@ -85,7 +85,8 @@ class ConfigError(ValueError):
     pass
 
 
-PROVIDERS = {"aws"}  # implemented; "gcp" is planned
+PROVIDERS = {"aws"}  # implemented
+PLANNED = {"gcp", "linode", "digitalocean", "cloudflare"}   # room in the design (PROVIDERS.md); contributions welcome
 
 
 @dataclass
@@ -251,7 +252,8 @@ def parse(raw: dict, path: Path | None = None) -> Config:
     t = raw.get("target", {})
     provider = str(t.get("provider", "aws")).lower()
     if provider not in PROVIDERS:
-        raise ConfigError(f"target.provider = {provider!r} is not implemented yet (implemented: {', '.join(sorted(PROVIDERS))})")
+        planned = " It's planned: PROVIDERS.md is the guide for contributing it." if provider in PLANNED else ""
+        raise ConfigError(f"target.provider = {provider!r} is not implemented yet (implemented: {', '.join(sorted(PROVIDERS))}).{planned}")
     cfg = Config(path=path, provider=provider, account=str(t["account"]) if t.get("account") else None,
                  partition=t.get("partition", "aws"), tags={str(k): str(v) for k, v in t.get("tags", {}).items()})
 

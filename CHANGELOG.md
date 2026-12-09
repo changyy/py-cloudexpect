@@ -2,6 +2,13 @@
 
 ## UNRELEASED
 
+- PROVIDERS.md, the design for providers other than AWS, as a guide for contributors:
+  - layers (adapter → neutral facts → shared rules);
+  - capabilities per provider (AWS implemented; GCP, Linode, DigitalOcean and Cloudflare planned);
+  - several providers in one agreement;
+  - what a provider needs (facts, errors as results, read-only, credentials from the environment, tests).
+
+  A planned provider in `[target] provider` is refused with a pointer to it.
 - `cloudexpect vms --probe`: on each running machine, read-only through SSM, `[vms.NAME.probe]` checks
   `packages` (deb or rpm version, `*` allowed), `services` (active) and `git` checkouts (branch, commit, no
   local edits).

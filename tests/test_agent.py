@@ -170,3 +170,11 @@ def test_perms_sign_in_hint_uses_the_as_profile():
     rep.add(Status.ERROR, "aws.sign-in", "not signed in", "", "permissions.readonly as lab-ro")
     _sign_in_hints(rep, None)
     assert "aws sso login --profile lab-ro" in rep.results[0].hint
+
+
+@pytest.mark.parametrize("provider,planned", [("gcp", True), ("cloudflare", True), ("someother", False)])
+def test_providers_not_implemented_are_refused_and_planned_ones_point_to_the_guide(provider, planned):
+    from cloudexpect.config import ConfigError, parse
+    with pytest.raises(ConfigError) as e:
+        parse({"target": {"provider": provider}})
+    assert "not implemented yet" in str(e.value) and ("PROVIDERS.md" in str(e.value)) == planned

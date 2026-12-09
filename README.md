@@ -21,7 +21,9 @@ with a build identity and a person's yes.
 
 > **Status: AWS only.** This release implements AWS. The expectation file already names the provider
 > (`[target] provider = "aws"`, the default), so other clouds can be added without changing its shape.
-> GCP is planned (see [Roadmap](#roadmap)). Any other provider is rejected with exit code 2.
+> GCP, Linode, DigitalOcean and Cloudflare are planned. The architecture has room for them, and
+> [PROVIDERS.md](./PROVIDERS.md) is the guide for contributing one. Any provider not implemented yet is
+> rejected with exit code 2.
 
 ---
 
