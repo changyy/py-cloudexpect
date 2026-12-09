@@ -211,3 +211,25 @@ def test_cert_days_without_a_readable_certificate_is_error(tmp_path, monkeypatch
     monkeypatch.setattr(http, "fetch", lambda check, address="": http.Answer(200, "", 5, None))
     rep = run(tmp_path, '[[http]]\nurl = "https://www.example.test/"\ncert_days = 7\n')
     assert ("http.cert", Status.ERROR) in got(rep)
+
+
+@pytest.mark.parametrize("t,want", [("10.0.1.5", ("10.0.1.5", None)), ("127.0.0.1:8081", ("127.0.0.1", 8081)),
+                                    ("[::1]:8081", ("::1", 8081)), ("::1", ("::1", None)),
+                                    ("lb-1.elb.example.test", ("lb-1.elb.example.test", None))])
+def test_split_target(t, want):
+    assert http.split_target(t) == want
+
+
+def test_target_with_a_port_keeps_the_urls_host(tmp_path, web):
+    """As through an SSM port forward: the URL says the real name (port 80), the target says where to connect."""
+    port = web.rsplit(":", 1)[1]
+    rep = run(tmp_path, '[[http]]\nurl = "http://www.example.test/host"\ncontains = "host=www.example.test"\n',
+              target=[f"127.0.0.1:{port}"])
+    assert rep.exit_code == 0, rep.results
+
+
+def test_https_target_with_a_port(tmp_path, tls):
+    base, cert = tls
+    (tmp_path / "ca.pem").write_bytes(cert.read_bytes())
+    port = base.rsplit(":", 1)[1]
+    assert run(tmp_path, '[[http]]\nurl = "https://localhost/ok"\nca = "ca.pem"\n', target=[f"127.0.0.1:{port}"]).exit_code == 0

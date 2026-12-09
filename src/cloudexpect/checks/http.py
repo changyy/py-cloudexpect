@@ -4,7 +4,8 @@ Run it from where the users (or the deployment) are: what it sees is what they s
 followed, so a 301 is reported as it is. Nothing is sent but one GET per URL and address.
 
 Per machine, for rolling updates: `vms = "web"` asks each running machine of `[vms.web]` directly at its
-private IP, and `--target ADDR` asks the given address; both keep the URL's Host header and TLS name (SNI),
+private IP, and `--target ADDR[:PORT]` asks the given address (e.g. a load balancer's DNS name before the
+domain points at it, or 127.0.0.1:8081 through an SSM port forward); both keep the URL's Host header and TLS name (SNI),
 so the machine answers as it would behind the load balancer. Update a machine, check it, then the next.
 
 Unreachable, a wrong status, missing or forbidden text, a certificate that isn't valid or expires within
@@ -34,13 +35,26 @@ class Answer:
     not_after: float | None      # certificate expiry (epoch seconds), https only
 
 
+def split_target(target: str) -> tuple[str, int | None]:
+    """'10.0.1.5' -> ('10.0.1.5', None); '127.0.0.1:8081' -> ('127.0.0.1', 8081); '[::1]:8081' -> ('::1', 8081)."""
+    if target.startswith("["):
+        host, _, rest = target[1:].partition("]")
+        return host, int(rest[1:]) if rest.startswith(":") and rest[1:].isdigit() else None
+    if target.count(":") == 1:
+        host, _, port = target.partition(":")
+        if port.isdigit():
+            return host, int(port)
+    return target, None
+
+
 class _HTTP(http.client.HTTPConnection):
     def __init__(self, host, port, address, timeout):
         super().__init__(host, port, timeout=timeout)
         self._address = address
 
     def connect(self):
-        self.sock = socket.create_connection((self._address or self.host, self.port), self.timeout)
+        host, port = split_target(self._address) if self._address else (self.host, None)
+        self.sock = socket.create_connection((host, port or self.port), self.timeout)
 
 
 class _HTTPS(http.client.HTTPSConnection):
@@ -50,7 +64,8 @@ class _HTTPS(http.client.HTTPSConnection):
         self.peer_cert: dict = {}
 
     def connect(self):
-        sock = socket.create_connection((self._address or self.host, self.port), self.timeout)
+        host, port = split_target(self._address) if self._address else (self.host, None)
+        sock = socket.create_connection((host, port or self.port), self.timeout)
         self.sock = self._ctx.wrap_socket(sock, server_hostname=self.host)
         self.peer_cert = self.sock.getpeercert() or {}
 

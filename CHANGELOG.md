@@ -11,7 +11,8 @@ Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
 - `cloudexpect http -c expect.toml [--target ADDR] [--only NAME]`: from outside, per `[[http]]`, it checks
   `status`, `contains` / `not_contains`, `cert_days`, `max_ms` (and `headers`, `ca`, `timeout`).
   - Redirects are not followed.
-  - `vms = "web"` asks each running machine of the group at its private IP; `--target` asks one address.
+  - `vms = "web"` asks each running machine of the group at its private IP; `--target ADDR[:PORT]` asks one
+    address (a load balancer's DNS name, or `127.0.0.1:8081` through an SSM port forward).
     Both keep the URL's Host and TLS name: the gate of a rolling update.
 
 ## 1.20261209.1013132

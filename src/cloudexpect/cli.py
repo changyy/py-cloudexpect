@@ -8,7 +8,7 @@
       Read-only: are the machines as agreed (count, type, image, IMDSv2, AZ spread, health)?
   cloudexpect lb -c expect.toml [--profile NAME] [--json]
       Read-only: load balancers as agreed (listeners, healthy targets in enough AZs, every machine a target).
-  cloudexpect http -c expect.toml [--target ADDR ...] [--only NAME ...] [--profile NAME] [--json]
+  cloudexpect http -c expect.toml [--target ADDR[:PORT] ...] [--only NAME ...] [--profile NAME] [--json]
       From outside: status, content, certificate and time of each [[http]] URL; per machine with
       `vms = ...` or --target (the gate of a rolling update).
   cloudexpect perms -c expect.toml --as NAME=PROFILE [--as ...] [--json]
@@ -403,8 +403,9 @@ def main(argv: list[str] | None = None) -> int:
 
     hp = sub.add_parser("http", help="from outside: status, content, certificate, time of each [[http]] URL")
     hp.add_argument("-c", "--config", required=True)
-    hp.add_argument("--target", action="append", metavar="ADDR",
-                    help="ask this address (IP or host) instead, keeping the URL's Host and TLS name (repeatable)")
+    hp.add_argument("--target", action="append", metavar="ADDR[:PORT]",
+                    help="ask this address instead (IP, host, a load balancer's DNS name, or 127.0.0.1:8081 through "
+                         "an SSM port forward), keeping the URL's Host and TLS name (repeatable)")
     hp.add_argument("--only", action="append", metavar="NAME", help="only the [[http]] with this name (repeatable)")
     hp.add_argument("--profile", help="read-only; only needed to find the machines of `vms = ...`")
     hp.add_argument("--json", action="store_true")

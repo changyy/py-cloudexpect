@@ -378,6 +378,35 @@ cloudexpect http -c expect.toml --only home --profile ro    # `vms = ...` needs 
   Afterwards `cloudexpect http` with `vms = ...` shows every machine at once.
 - **What it sends:** one GET per URL and address, standard library only.
 
+#### Reaching the load balancer and the machines behind it
+
+```bash
+# 1. The load balancer: AWS gives it a DNS name, not a fixed IP (its IPs change).
+aws elbv2 describe-load-balancers --names web-alb --query 'LoadBalancers[0].[DNSName,Scheme]' --output text
+
+#    Before the domain points at it: ask the load balancer, as www.example.com (same Host and TLS name).
+cloudexpect http -c expect.toml --target web-alb-123.ap-northeast-3.elb.amazonaws.com
+
+# 2. The machines behind it: their IDs and health, then their private IPs.
+aws elbv2 describe-target-health --target-group-arn "$TG" \
+  --query 'TargetHealthDescriptions[].[Target.Id,Target.Port,TargetHealth.State]' --output table
+aws ec2 describe-instances --instance-ids i-0abc i-0def \
+  --query 'Reservations[].Instances[].[InstanceId,PrivateIpAddress,Placement.AvailabilityZone]' --output table
+
+#    From inside the VPC (a CI agent there): every machine of [vms.web] at once, or one.
+cloudexpect http -c expect.toml --profile my-readonly        # with vms = "web" in [[http]]
+cloudexpect http -c expect.toml --target 10.0.1.12
+
+#    From a laptop: private IPs aren't reachable, so forward a port through SSM (no public IP, no SSH)
+aws ssm start-session --target i-0abc --document-name AWS-StartPortForwardingSession \
+  --parameters 'portNumber=80,localPortNumber=8081'
+#    and, in another terminal, ask that machine as www.example.com:
+cloudexpect http -c expect.toml --target 127.0.0.1:8081
+```
+
+An internal load balancer (`scheme = "internal"`) is only reachable from inside the VPC too, either from
+a runner there or through a port forward to a machine that can reach it.
+
 ### 9. In CI (Jenkins, GitLab, GitHub)
 
 Every command that reports results takes `--junit FILE`: one test case per result. FAIL is a failure,
