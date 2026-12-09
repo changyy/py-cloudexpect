@@ -74,8 +74,9 @@ class Region:
                                "Tags": [{"Key": k, "Value": v} for k, v in dict(tags).items()]}
         return iid
 
-    def describe_instances(self, Filters=None, NextToken=None):
-        found = [{k: v for k, v in i.items() if not k.startswith("_")} for i in self.instances.values() if _match(i, Filters)]
+    def describe_instances(self, Filters=None, NextToken=None, InstanceIds=None):
+        found = [{k: v for k, v in i.items() if not k.startswith("_")} for i in self.instances.values()
+                 if _match(i, Filters) and (InstanceIds is None or i["InstanceId"] in InstanceIds)]
         page = 2                         # small pages, so the caller must follow NextToken
         start = int(NextToken or 0)
         more = start + page < len(found)
@@ -327,6 +328,45 @@ class Route53:
         del self.zones[Id]
 
 
+class ELB:
+    """elbv2 of one region: load balancers, listeners, target groups and target health (set by the tests)."""
+    def __init__(self, region):
+        self.r = region
+        self.lbs, self.listeners, self.groups = {}, {}, {}
+
+    def add(self, name, vpc, azs="ab", scheme="internet-facing", type="application", state="active"):
+        arn = f"arn:aws:elasticloadbalancing:{self.r.name}:111111111111:loadbalancer/app/{name}/{_id('lb')}"
+        self.lbs[name] = {"LoadBalancerArn": arn, "LoadBalancerName": name, "VpcId": vpc, "Scheme": scheme, "Type": type,
+                          "State": {"Code": state}, "AvailabilityZones": [{"ZoneName": f"{self.r.name}{z}"} for z in azs]}
+        self.listeners[arn] = []
+        return arn
+
+    def listen(self, arn, *ports):
+        self.listeners[arn] += [{"Port": p} for p in ports]
+
+    def group(self, arn, name, targets):
+        """targets: {instance id: state}"""
+        garn = f"arn:aws:elasticloadbalancing:{self.r.name}:111111111111:targetgroup/{name}/{_id('tg')}"
+        self.groups[garn] = {"TargetGroupArn": garn, "TargetGroupName": name, "LoadBalancerArns": [arn], "_t": dict(targets)}
+        return garn
+
+    def describe_load_balancers(self, Names):
+        if Names[0] not in self.lbs:
+            raise ApiError("LoadBalancerNotFound", f"Load balancers '[{Names[0]}]' not found")
+        return {"LoadBalancers": [self.lbs[Names[0]]]}
+
+    def describe_listeners(self, LoadBalancerArn):
+        return {"Listeners": self.listeners[LoadBalancerArn]}
+
+    def describe_target_groups(self, LoadBalancerArn):
+        return {"TargetGroups": [{k: v for k, v in g.items() if k != "_t"} for g in self.groups.values()
+                                 if LoadBalancerArn in g["LoadBalancerArns"]]}
+
+    def describe_target_health(self, TargetGroupArn):
+        return {"TargetHealthDescriptions": [{"Target": {"Id": t}, "TargetHealth": {"State": s}}
+                                             for t, s in self.groups[TargetGroupArn]["_t"].items()]}
+
+
 class SSM:
     def __init__(self, cloud):
         self.cloud = cloud
@@ -354,11 +394,14 @@ class Cloud:
         self.peerings = {}
         self.route53 = Route53(self)
         self.tagging_denied = False
+        self.elbs = {}
         self.parameters = {}          # SSM parameters, e.g. an image id published under a name
 
     def __call__(self, service, region):
         if service == "sts":
             return STS(self.account)
+        if service == "elbv2":
+            return self.elbs.setdefault(region, ELB(self.regions.setdefault(region, Region(region, self))))
         if service == "ssm":
             return SSM(self)
         if service == "route53":

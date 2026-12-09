@@ -6,6 +6,8 @@
       Read-only: is the network as agreed?
   cloudexpect vms -c expect.toml [--profile NAME] [--json]
       Read-only: are the machines as agreed (count, type, image, IMDSv2, AZ spread, health)?
+  cloudexpect lb -c expect.toml [--profile NAME] [--json]
+      Read-only: load balancers as agreed (listeners, healthy targets in enough AZs, every machine a target).
   cloudexpect http -c expect.toml [--target ADDR ...] [--only NAME ...] [--profile NAME] [--json]
       From outside: status, content, certificate and time of each [[http]] URL; per machine with
       `vms = ...` or --target (the gate of a rolling update).
@@ -237,6 +239,14 @@ def cmd_vms(args, clients=None) -> Report:
     return vms.run(cfg, clients or boto3_factory(args.profile))
 
 
+def cmd_lb(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .checks import lb
+
+    cfg = load(args.config)
+    return lb.run(cfg, clients or boto3_factory(args.profile))
+
+
 def cmd_http(args, clients=None) -> Report:
     from .checks import http
 
@@ -385,6 +395,12 @@ def main(argv: list[str] | None = None) -> int:
     vp.add_argument("--json", action="store_true")
     vp.set_defaults(fn=cmd_vms)
 
+    bp = sub.add_parser("lb", help="read-only: load balancers as agreed (listeners, healthy targets, AZs)")
+    bp.add_argument("-c", "--config", required=True)
+    bp.add_argument("--profile", help="a read-only profile is enough")
+    bp.add_argument("--json", action="store_true")
+    bp.set_defaults(fn=cmd_lb)
+
     hp = sub.add_parser("http", help="from outside: status, content, certificate, time of each [[http]] URL")
     hp.add_argument("-c", "--config", required=True)
     hp.add_argument("--target", action="append", metavar="ADDR",
@@ -442,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
                          "SKILL.md), a section in AGENTS.md, or both. An existing expect.toml is kept")
     ip.set_defaults(fn=cmd_init, raw=True)
 
-    for sp_ in (lp, np, vp, hp, pm, lp2, pp, app, dp):
+    for sp_ in (lp, np, vp, bp, hp, pm, lp2, pp, app, dp):
         sp_.add_argument("--junit", metavar="FILE", help="also write the results as JUnit XML (for CI)")
 
     args = ap.parse_args(argv)

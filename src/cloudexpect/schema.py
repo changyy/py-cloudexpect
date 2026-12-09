@@ -112,6 +112,28 @@ SCHEMA: dict = {
                 },
             },
         },
+        "lb": {
+            "type": "object",
+            "description": ("load balancers, checked by `cloudexpect lb` (not built by apply); the key is a group name. "
+                            "For zero-downtime updates: enough healthy targets in enough AZs to take one out"),
+            "additionalProperties": {
+                "type": "object", "additionalProperties": False, "required": ["site"],
+                "properties": {
+                    "site": {"type": "string", "description": "a site of [network.sites]: the load balancer is in its VPC"},
+                    "name": {"type": "string", "description": "the load balancer's name in AWS (default: the key)"},
+                    "type": {"enum": ["application", "network"]},
+                    "scheme": {"enum": ["internet-facing", "internal"]},
+                    "listeners": {"type": "array", "items": {"type": "integer"},
+                                  "description": "exactly these listener ports; another one is FAIL"},
+                    "vms": {"type": "string", "description": "a group of [vms.*]: each running machine must be a target"},
+                    "target_group": {"type": "string", "description": "only this target group (default: all of the load balancer's)"},
+                    "min_healthy": {"type": "integer", "minimum": 0,
+                                    "description": "healthy targets needed (default: the vms group's count, else 1)"},
+                    "min_azs": {"type": "integer", "minimum": 0, "default": 1,
+                                "description": "the load balancer's AZs, and the healthy targets', at least this many"},
+                },
+            },
+        },
         "http": {
             "type": "array",
             "description": ("checks from outside, run by `cloudexpect http` from where the users (or the deployment) "

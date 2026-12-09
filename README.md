@@ -43,6 +43,7 @@ with a build identity and a person's yes.
 | 12 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
 | 13 | Machines as agreed | `vms`: count, instance type, image (a machine from an older image is `FAIL`), IMDSv2, spread over AZs, EC2 status checks |
 | 14 | From outside, per machine | `http`: status, content (the version being rolled out), certificate days left, time; each machine of a `[vms]` group, or `--target` |
+| 15 | Load balancers for zero downtime | `lb`: listeners exactly as agreed, healthy targets in enough AZs, every machine a target, and how many can be taken out for an update |
 
 ---
 
@@ -310,6 +311,38 @@ machines `[vms.*]` describes.
 Needs `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, and `ec2:DescribeImages` (`name`) or
 `ssm:GetParameter` (`ssm`).
 
+### 8b2. Load balancers (`lb`, read-only)
+
+```toml
+[lb.web]
+site = "a"
+name = "web-alb"              # its name in AWS
+scheme = "internet-facing"
+listeners = [443]             # exactly these ports
+vms = "web"                   # every running machine of [vms.web] must be a target
+min_healthy = 1               # default: the group's count
+min_azs = 2
+```
+
+```bash
+cloudexpect lb -c expect.toml --profile my-readonly
+```
+
+- **PASS** says how many targets can be taken out at a time: `2 healthy target(s) in 2 AZ(s), need 1;
+  1 can be taken out at a time for an update`. Zero means an update interrupts the service.
+- **FAIL:**
+  - a listener on another port;
+  - fewer healthy targets than `min_healthy`;
+  - healthy targets in fewer AZs than `min_azs`;
+  - a running machine of the group that isn't a target (forgotten after an update);
+  - another scheme or type, or the load balancer in another VPC.
+- **TODO:** not created yet, still provisioning, or targets still in `initial`.
+- **WARN:** targets outside the group.
+- **Needs:**
+  - `elasticloadbalancing:DescribeLoadBalancers`, `DescribeListeners`, `DescribeTargetGroups`,
+    `DescribeTargetHealth`;
+  - `ec2:DescribeInstances`.
+
 ### 8c. From outside (`http`)
 
 ```toml
@@ -435,7 +468,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 | `--junit` for CI (Jenkins, GitLab, GitHub) | ✅ |
 | `vms`: machines, image, AZ spread, `min_healthy` | ✅ |
 | `http`: status, content, certificate days left, per machine for rolling updates | ✅ |
-| `lb`: load balancer and target group, enough healthy targets in ≥ 2 AZs | ⬜ |
+| `lb`: load balancer and target group, enough healthy targets in ≥ 2 AZs | ✅ |
 | `--probe` (opt-in, read-only through SSM): deb versions, git checkout, services running | ⬜ |
 | `plan` marks steps that may interrupt traffic | ⬜ |
 

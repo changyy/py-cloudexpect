@@ -37,6 +37,16 @@
     imdsv2   = true                     # default: tokens required
     select   = { Role = "web" }         # optional (default: Role = <name>): tags that pick these machines
 
+    [lb.web]                            # a load balancer: checked (`cloudexpect lb`), not built
+    site      = "a"
+    name      = "web-alb"               # its name in AWS
+    scheme    = "internet-facing"       # optional: or "internal"
+    listeners = [443]                   # optional: exactly these ports, nothing more
+    vms       = "web"                   # optional: every running machine of [vms.web] is a target
+    min_healthy = 2                     # healthy targets (default: the group's count, else 1)
+    min_azs   = 2                       # healthy targets in at least this many AZs
+    # type = "application" | "network", target_group = "web-tg" (default: all of the load balancer's)
+
     [[http]]                            # from outside: `cloudexpect http`
     name     = "home"                   # optional, defaults to the URL
     url      = "https://www.example.com/health"
@@ -121,6 +131,20 @@ class VmGroup:
 
 
 @dataclass
+class LoadBalancer:
+    name: str                   # the group name in the file
+    site: str
+    lb_name: str
+    type: str = ""
+    scheme: str = ""
+    listeners: list[int] | None = None
+    vms: str = ""
+    target_group: str = ""
+    min_healthy: int = 1
+    min_azs: int = 1
+
+
+@dataclass
 class HttpCheck:
     name: str
     url: str
@@ -158,6 +182,7 @@ class Config:
     permissions: list[PermissionExpectation] = field(default_factory=list)
     vms: dict[str, VmGroup] = field(default_factory=dict)
     http: list[HttpCheck] = field(default_factory=list)
+    lbs: dict[str, LoadBalancer] = field(default_factory=dict)
     lint_known_keys: list[str] = field(default_factory=list)
     lint_ignore: list[str] = field(default_factory=list)   # "CE105" or "CE105:<glob relative to this file>"
     agreement: dict = field(default_factory=dict)          # who agreed, when, why
@@ -240,6 +265,9 @@ def parse(raw: dict, path: Path | None = None) -> Config:
     for name, v in raw.get("vms", {}).items():
         cfg.vms[name] = _vm_group(name, v, cfg)
 
+    for name, v in raw.get("lb", {}).items():
+        cfg.lbs[name] = _load_balancer(name, v, cfg)
+
     for i, h in enumerate(_list(raw.get("http"))):
         cfg.http.append(_http_check(i, h, cfg, base))
 
@@ -309,6 +337,28 @@ def _whole(where: str, v, minimum: int = 0) -> int:
     if not isinstance(v, int) or isinstance(v, bool) or v < minimum:
         raise ConfigError(f"{where} must be a whole number >= {minimum}, got {v!r}")
     return v
+
+
+def _load_balancer(name: str, v: dict, cfg: Config) -> LoadBalancer:
+    where = f"lb.{name}"
+    if v.get("site") not in cfg.sites:
+        raise ConfigError(f"{where}.site must name a site of [network.sites], got {v.get('site')!r}")
+    vms = str(v.get("vms", ""))
+    if vms and vms not in cfg.vms:
+        raise ConfigError(f"{where}.vms must name a group of [vms.*], got {vms!r}")
+    if vms and cfg.vms[vms].site != v["site"]:
+        raise ConfigError(f"{where}: its site {v['site']!r} differs from vms.{vms}'s site {cfg.vms[vms].site!r}")
+    for key, allowed in (("type", ("application", "network")), ("scheme", ("internet-facing", "internal"))):
+        if v.get(key) is not None and v[key] not in allowed:
+            raise ConfigError(f"{where}.{key} must be one of {', '.join(allowed)}, got {v[key]!r}")
+    listeners = None
+    if v.get("listeners") is not None:
+        listeners = sorted({_whole(f"{where}.listeners", x, 1) for x in _list(v["listeners"])})
+    default = cfg.vms[vms].count if vms else 1
+    return LoadBalancer(name, v["site"], str(v.get("name") or name), str(v.get("type", "")), str(v.get("scheme", "")),
+                        listeners, vms, str(v.get("target_group", "")),
+                        _whole(f"{where}.min_healthy", v.get("min_healthy", default)),
+                        _whole(f"{where}.min_azs", v.get("min_azs", 1)))
 
 
 def _http_check(i: int, h: dict, cfg: Config, base: Path) -> HttpCheck:

@@ -117,3 +117,21 @@ why  = "a certificate expiring within cert_days is FAIL"
 file = "src/cloudexpect/checks/http.py"
 find = "ok = days >= check.cert_days"
 replace = "ok = True"
+
+[[mutation]]
+why  = "a listener on a port nobody agreed on is FAIL (like an extra firewall rule)"
+file = "src/cloudexpect/checks/lb.py"
+find = "extra, missing = sorted(set(ports) - set(lb.listeners)), sorted(set(lb.listeners) - set(ports))"
+replace = "extra, missing = [], sorted(set(lb.listeners) - set(ports))"
+
+[[mutation]]
+why  = "fewer healthy targets than min_healthy is never PASS"
+file = "src/cloudexpect/checks/lb.py"
+find = "    if len(healthy) < lb.min_healthy:"
+replace = "    if False:"
+
+[[mutation]]
+why  = "a running machine left out of the load balancer (after an update) is FAIL"
+file = "src/cloudexpect/checks/lb.py"
+find = "left_out = [running[i] for i in sorted(running) if i not in states]"
+replace = "left_out = []"
