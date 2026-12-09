@@ -2,20 +2,20 @@
 
 Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
 
-## UNRELEASED
+## 1.20261209.1085059
 
 - `cloudexpect lb -c expect.toml`: load balancers as agreed, read-only. `[lb.NAME]` gives the site, `name`,
   `type`, `scheme`, exact `listeners`, `vms` (every running machine a target), `target_group`,
   `min_healthy` and `min_azs`. The PASS message says how many targets can be taken out at a time for an
   update.
-- `cloudexpect http -c expect.toml [--target ADDR] [--only NAME]`: from outside, per `[[http]]`, it checks
+- `cloudexpect http -c expect.toml [--target ADDR[:PORT]] [--only NAME]`: from outside, per `[[http]]`, it checks
   `status`, `contains` / `not_contains`, `cert_days`, `max_ms` (and `headers`, `ca`, `timeout`).
   - Redirects are not followed.
   - `vms = "web"` asks each running machine of the group at its private IP; `--target ADDR[:PORT]` asks one
-    address (a load balancer's DNS name, or `127.0.0.1:8081` through an SSM port forward).
+    address (a load balancer's DNS name, or `127.0.0.1:8081` through an SSM port forward). Both keep the
+    URL's Host and TLS name: the gate of a rolling update.
 - Not signed in now says the exact command: `aws sso login --profile <the profile used>`.
 - `apply` without a usable plan file is an ERROR (exit 2), not a traceback.
-    Both keep the URL's Host and TLS name: the gate of a rolling update.
 
 ## 1.20261209.1013132
 
