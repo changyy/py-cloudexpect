@@ -558,39 +558,36 @@ A refusal says what was refused and by which layer, and identical ones are merge
 
 ## Roadmap
 
-| Area | AWS | GCP |
-|------|-----|-----|
-| Policy lint | ✅ IAM / SCP documents | ⬜ IAM role bindings and org policies (a different model: roles on resources, not policy documents) |
-| Network check | ✅ VPC per region, subnets, IGW, security groups, peering, routes, Route 53 private zone | ⬜ one global VPC network with regional subnets, firewall rules, VPC Network Peering, Cloud DNS |
-| Plan, apply, destroy (network only) | ✅ VPC, subnets, IGW, routes, security group; peering and private zone between sites | ⬜ |
-| Plan with a cost estimate | ✅ list prices; usage-based charges named | ⬜ |
-| Guard rails for apply | ✅ account pinned, allowed regions, `ExpiresAt` tag, monthly cost cap | ⬜ |
-| Permissions (live) | ✅ deployed policy vs files (drift), may / may not on the deployed copy | ⬜ `testIamPermissions` |
-| Leftovers | ✅ tagging API: stray network resources FAIL, other tagged resources WARN | ⬜ labels |
-| Cost | ⬜ Cost Explorer by tag | ⬜ billing export |
-| Partitions | ✅ `aws` · ⬜ `aws-cn`, `aws-us-gov` | n/a |
+**Providers.** AWS is implemented. GCP, Linode, DigitalOcean and Cloudflare have room in the design and
+are open for contributions. [PROVIDERS.md](./PROVIDERS.md) has the capability table per provider and the
+guide for adding one.
 
-| For agents (not tied to a provider) | |
+**Done (AWS):**
+- **Policies:** lint (IAM / SCP documents), may / may not offline, and the deployed policy against the
+  files (`perms`).
+- **Network:** check, `plan` with a cost estimate, `apply` / `destroy` (network only, guard rails: pinned
+  account, allowed regions, `ExpiresAt`, monthly cost cap), `leftovers`, and `export terraform`.
+- **Deployment gates:**
+  - `vms` (image, AZ spread, health) with `--probe` (packages, services, git on each machine);
+  - `lb` (listeners, healthy targets, how many can go out for an update);
+  - `http` (status, content, certificate, per machine);
+  - `health` (5xx share, p95, traffic, from load balancer metrics and access logs; on a schedule).
+- **For CI and agents:** `--junit`, `--json`, timestamped reports, `schema`, `init --agent`, and refusals
+  that name the action and the layer.
+
+**Not yet:**
+
+| | |
 |------|-----|
-| `schema`, `init`, `init --agent claude\|agents-md\|all`, `[agreement]`, refusals that name the action and the layer | ✅ |
-| Tried by fresh agents given only the skill: they wrote the design, planned, and stopped for the user's yes | ✅ |
-| `export terraform`: hand a design that outgrew the network list over to Terraform (AWS provider) | ✅ |
+| `plan` marks steps that may interrupt traffic, and checks ahead that the policies allow the machines | ⬜ |
+| Separating the AWS adapter from the shared rules (the start for a second provider; see PROVIDERS.md) | ⬜ |
 | An MCP server: schema / check / plan, with apply behind a confirmation | ⬜ |
-
-| Next: gates for any deployment method (images, git, deb, Jenkins + ansible) and zero-downtime updates | |
-|------|-----|
-| `--junit` for CI (Jenkins, GitLab, GitHub) | ✅ |
-| `vms`: machines, image, AZ spread, `min_healthy` | ✅ |
-| `http`: status, content, certificate days left, per machine for rolling updates | ✅ |
-| `lb`: load balancer and target group, enough healthy targets in ≥ 2 AZs | ✅ |
-| `--probe` (opt-in, read-only through SSM): deb versions, git checkout, services running | ✅ |
-| `plan` marks steps that may interrupt traffic | ⬜ |
+| Cost by tag (Cost Explorer) | ⬜ |
+| Partitions `aws-cn`, `aws-us-gov` | ⬜ |
 
 cloudexpect doesn't deploy software. Your deployment flow does, and cloudexpect checks each step against
-the agreement.
-
-What stays shared across providers: the shape of the expectation file, `PASS / TODO / FAIL / ERROR`,
-exit codes and `--json`.
+the agreement. What stays shared across providers: the shape of the expectation file,
+`PASS / TODO / FAIL / ERROR`, exit codes, `--json` and `--junit`.
 
 ---
 
