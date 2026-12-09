@@ -9,6 +9,11 @@ Versions are `1.YYYYmmdd.1HHmmss`: the release date and time.
   `min_healthy`, `imdsv2` and `select` tags. A machine from another image is FAIL (what a rolling update
   hasn't replaced yet); fewer AZs than `min_azs` is FAIL; machines still starting are TODO.
 - `leftovers` no longer lists the machines `[vms.*]` describes.
+- `cloudexpect http -c expect.toml [--target ADDR] [--only NAME]`: from outside, per `[[http]]`, it checks
+  `status`, `contains` / `not_contains`, `cert_days`, `max_ms` (and `headers`, `ca`, `timeout`).
+  - Redirects are not followed.
+  - `vms = "web"` asks each running machine of the group at its private IP; `--target` asks one address.
+    Both keep the URL's Host and TLS name: the gate of a rolling update.
 
 ## 1.20261209.1013132
 

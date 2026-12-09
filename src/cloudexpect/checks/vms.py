@@ -191,3 +191,29 @@ def instance_ids(cfg: Config, region: str, clients) -> set[str]:
         for v in (out or {}).get("Vpcs", []):
             ids.update(i["InstanceId"] for i in _instances(scratch, "", cfg, group, v["VpcId"], ec2) or [])
     return ids
+
+
+def addresses(rep: Report, cfg: Config, group: VmGroup, clients) -> list[tuple[str, str]] | None:
+    """(label, private IP) of the group's running machines, for `http` per machine. Results are added for
+    what stops it (no VPC, no machines, a refusal); None then."""
+    site = cfg.sites[group.site]
+    where = f"vms {group.name} (site {site.name}, {site.region})"
+    ec2 = clients("ec2", site.region)
+    try:
+        out = _call(rep, where, "list VPCs", ec2.describe_vpcs,
+                    Filters=_tag_filters(cfg.tags) + [{"Name": "cidr", "Values": [site.cidr]}])
+        if out is None:
+            return None
+        if len(out.get("Vpcs", [])) != 1:
+            rep.add(Status.TODO, "vms.vpc", f"site {site.name}'s VPC is not there", "Check the network first: cloudexpect network", where)
+            return None
+        found = _instances(rep, where, cfg, group, out["Vpcs"][0]["VpcId"], ec2)
+    except Stop:
+        return None
+    if found is None:
+        return None
+    running = [(_label(i), i.get("PrivateIpAddress", "")) for i in found if i["State"]["Name"] == "running"]
+    if not running:
+        rep.add(Status.TODO, "vms.count", f"no running machine of {group.name} to ask", "Check: cloudexpect vms", where)
+        return None
+    return running

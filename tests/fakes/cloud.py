@@ -65,11 +65,12 @@ class Region:
         self.images[iid] = {"ImageId": iid, "Name": name, "CreationDate": created, "OwnerId": owner, "State": "available"}
         return iid
 
-    def launch(self, vpc, az, image, itype="t4g.small", tags=(), state="running", checks=("ok", "ok"), tokens="required"):
+    def launch(self, vpc, az, image, itype="t4g.small", tags=(), state="running", checks=("ok", "ok"), tokens="required", ip=None):
         iid = _id("i")
         self.instances[iid] = {"InstanceId": iid, "VpcId": vpc, "ImageId": image, "InstanceType": itype,
                                "Placement": {"AvailabilityZone": f"{self.name}{az}"}, "State": {"Name": state},
                                "MetadataOptions": {"HttpTokens": tokens}, "_checks": checks,
+                               "PrivateIpAddress": ip or f"10.0.{len(self.instances) // 250}.{len(self.instances) % 250 + 4}",
                                "Tags": [{"Key": k, "Value": v} for k, v in dict(tags).items()]}
         return iid
 

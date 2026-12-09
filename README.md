@@ -42,6 +42,7 @@ with a build identity and a person's yes.
 | 11 | Finds leftovers | `leftovers`: what carries the agreement's tags but isn't described by it |
 | 12 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
 | 13 | Machines as agreed | `vms`: count, instance type, image (a machine from an older image is `FAIL`), IMDSv2, spread over AZs, EC2 status checks |
+| 14 | From outside, per machine | `http`: status, content (the version being rolled out), certificate days left, time; each machine of a `[vms]` group, or `--target` |
 
 ---
 
@@ -309,6 +310,41 @@ machines `[vms.*]` describes.
 Needs `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, and `ec2:DescribeImages` (`name`) or
 `ssm:GetParameter` (`ssm`).
 
+### 8c. From outside (`http`)
+
+```toml
+[[http]]
+name = "home"
+url = "https://www.example.com/health"
+status = 200                            # or a list, e.g. [301, 302]: redirects are not followed
+contains = "version 1.2.3"              # the version being rolled out
+not_contains = ["Fatal error"]
+cert_days = 14                          # FAIL when the certificate expires sooner
+max_ms = 2000
+vms = "web"                             # optional: ask each running machine of [vms.web] directly
+# timeout = 10, headers = { ... }, ca = "internal-ca.pem" (relative to this file)
+```
+
+```bash
+cloudexpect http -c expect.toml                             # as the users see it
+cloudexpect http -c expect.toml --target 10.0.1.12          # one machine, same Host and TLS name
+cloudexpect http -c expect.toml --only home --profile ro    # `vms = ...` needs a read-only profile
+```
+
+- **What fails:** unreachable, a wrong status, missing or forbidden text, an untrusted certificate or one
+  expiring within `cert_days`, or slower than `max_ms`. All are `FAIL`, because that's what a user from
+  here gets. Run it from where the users (or your deployment) are; per machine needs a path to the
+  private IPs (e.g. a CI agent inside the VPC).
+- **Rolling update gate:**
+  1. take one machine out (load balancer);
+  2. update it;
+  3. `cloudexpect http --target <it>` must exit 0;
+  4. put it back;
+  5. repeat for the next machine.
+
+  Afterwards `cloudexpect http` with `vms = ...` shows every machine at once.
+- **What it sends:** one GET per URL and address, standard library only.
+
 ### 9. In CI (Jenkins, GitLab, GitHub)
 
 Every command that reports results takes `--junit FILE`: one test case per result. FAIL is a failure,
@@ -398,7 +434,7 @@ A refusal says what was refused and by which layer, and identical ones are merge
 |------|-----|
 | `--junit` for CI (Jenkins, GitLab, GitHub) | ✅ |
 | `vms`: machines, image, AZ spread, `min_healthy` | ✅ |
-| `http`: status, content, certificate days left, per machine for rolling updates | ⬜ |
+| `http`: status, content, certificate days left, per machine for rolling updates | ✅ |
 | `lb`: load balancer and target group, enough healthy targets in ≥ 2 AZs | ⬜ |
 | `--probe` (opt-in, read-only through SSM): deb versions, git checkout, services running | ⬜ |
 | `plan` marks steps that may interrupt traffic | ⬜ |

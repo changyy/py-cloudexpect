@@ -99,3 +99,21 @@ why  = "machines still starting are TODO, impaired ones FAIL: never PASS below m
 file = "src/cloudexpect/checks/vms.py"
 find = "    if len(healthy) >= need:"
 replace = "    if len(healthy) + len(sick) >= need:"
+
+[[mutation]]
+why  = "a wrong version string (contains) is FAIL: the gate of a rolling update"
+file = "src/cloudexpect/checks/http.py"
+find = "missing = [c for c in check.contains if c not in a.body]"
+replace = "missing = []"
+
+[[mutation]]
+why  = "a status other than the agreed one (a 5xx) is FAIL"
+file = "src/cloudexpect/checks/http.py"
+find = 'rep.add(Status.PASS if a.status in check.status else Status.FAIL, "http.status",'
+replace = 'rep.add(Status.PASS, "http.status",'
+
+[[mutation]]
+why  = "a certificate expiring within cert_days is FAIL"
+file = "src/cloudexpect/checks/http.py"
+find = "ok = days >= check.cert_days"
+replace = "ok = True"

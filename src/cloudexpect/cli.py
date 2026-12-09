@@ -6,6 +6,9 @@
       Read-only: is the network as agreed?
   cloudexpect vms -c expect.toml [--profile NAME] [--json]
       Read-only: are the machines as agreed (count, type, image, IMDSv2, AZ spread, health)?
+  cloudexpect http -c expect.toml [--target ADDR ...] [--only NAME ...] [--profile NAME] [--json]
+      From outside: status, content, certificate and time of each [[http]] URL; per machine with
+      `vms = ...` or --target (the gate of a rolling update).
   cloudexpect perms -c expect.toml --as NAME=PROFILE [--as ...] [--json]
       Read-only: the policy deployed for each identity vs your files (drift), and may / may not, live.
   cloudexpect leftovers -c expect.toml [--profile NAME] [--json]
@@ -234,6 +237,16 @@ def cmd_vms(args, clients=None) -> Report:
     return vms.run(cfg, clients or boto3_factory(args.profile))
 
 
+def cmd_http(args, clients=None) -> Report:
+    from .checks import http
+
+    cfg = load(args.config)
+    if clients is None and not args.target and any(c.vms for c in cfg.http):
+        from .aws import boto3_factory
+        clients = boto3_factory(args.profile)
+    return http.run(cfg, clients, args.target, args.only)
+
+
 def cmd_perms(args, factory=None) -> Report:
     from .aws import boto3_factory
     from .checks import perms
@@ -372,6 +385,15 @@ def main(argv: list[str] | None = None) -> int:
     vp.add_argument("--json", action="store_true")
     vp.set_defaults(fn=cmd_vms)
 
+    hp = sub.add_parser("http", help="from outside: status, content, certificate, time of each [[http]] URL")
+    hp.add_argument("-c", "--config", required=True)
+    hp.add_argument("--target", action="append", metavar="ADDR",
+                    help="ask this address (IP or host) instead, keeping the URL's Host and TLS name (repeatable)")
+    hp.add_argument("--only", action="append", metavar="NAME", help="only the [[http]] with this name (repeatable)")
+    hp.add_argument("--profile", help="read-only; only needed to find the machines of `vms = ...`")
+    hp.add_argument("--json", action="store_true")
+    hp.set_defaults(fn=cmd_http)
+
     pm = sub.add_parser("perms", help="read-only: is the deployed policy the one in your files; may / may not, live")
     pm.add_argument("-c", "--config", required=True)
     pm.add_argument("--as", dest="as_", action="append", metavar="NAME=PROFILE",
@@ -420,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
                          "SKILL.md), a section in AGENTS.md, or both. An existing expect.toml is kept")
     ip.set_defaults(fn=cmd_init, raw=True)
 
-    for sp_ in (lp, np, vp, pm, lp2, pp, app, dp):
+    for sp_ in (lp, np, vp, hp, pm, lp2, pp, app, dp):
         sp_.add_argument("--junit", metavar="FILE", help="also write the results as JUnit XML (for CI)")
 
     args = ap.parse_args(argv)

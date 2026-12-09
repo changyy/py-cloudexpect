@@ -17,7 +17,9 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
    - `cloudexpect perms -c {expect} --as NAME=PROFILE` (what is deployed for that identity, against the files).
 
    If the file has `[vms.*]`: `cloudexpect vms -c {expect} --profile <read-only profile>` (count, type,
-   image, AZ spread, health of the machines).
+   image, AZ spread, health of the machines). If it has `[[http]]`: `cloudexpect http -c {expect}` (from
+   outside: status, content, certificate). During a rolling update, `--target <machine>` must exit 0
+   before the next machine is touched.
 
    `cloudexpect leftovers -c {expect} --profile <read-only profile>` shows tagged resources the agreement
    doesn't describe.

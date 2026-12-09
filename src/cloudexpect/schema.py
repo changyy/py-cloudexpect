@@ -112,6 +112,33 @@ SCHEMA: dict = {
                 },
             },
         },
+        "http": {
+            "type": "array",
+            "description": ("checks from outside, run by `cloudexpect http` from where the users (or the deployment) "
+                            "are: status, content, certificate, time. Redirects are not followed"),
+            "items": {
+                "type": "object", "additionalProperties": False, "required": ["url"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "url": {"type": "string", "examples": ["https://www.example.com/health"]},
+                    "status": {"oneOf": [{"type": "integer"}, {"type": "array", "items": {"type": "integer"}}],
+                               "default": 200, "description": "expected status code(s); anything else is FAIL"},
+                    "contains": {"oneOf": [{"type": "string"}, _STR_LIST],
+                                 "description": "text the body must contain, e.g. the version being rolled out"},
+                    "not_contains": {"oneOf": [{"type": "string"}, _STR_LIST],
+                                     "description": "text the body must not contain, e.g. an error page"},
+                    "cert_days": {"type": "integer", "minimum": 0,
+                                  "description": "https: FAIL when the certificate expires within this many days"},
+                    "max_ms": {"type": "integer", "minimum": 1, "description": "FAIL when slower"},
+                    "timeout": {"type": "number", "default": 10, "description": "seconds"},
+                    "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "ca": {"type": "string", "description": "CA file for a private certificate, relative to this file"},
+                    "vms": {"type": "string",
+                            "description": ("a group of [vms.*]: ask each running machine directly (its private IP), "
+                                            "keeping the URL's Host and SNI. The gate of a rolling update")},
+                },
+            },
+        },
         "permissions": {
             "type": "object",
             "description": "per policy set: what it may and may not do (checked offline by `lint -c`)",

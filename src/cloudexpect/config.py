@@ -37,6 +37,16 @@
     imdsv2   = true                     # default: tokens required
     select   = { Role = "web" }         # optional (default: Role = <name>): tags that pick these machines
 
+    [[http]]                            # from outside: `cloudexpect http`
+    name     = "home"                   # optional, defaults to the URL
+    url      = "https://www.example.com/health"
+    status   = 200                      # default 200; or a list
+    contains = "version 1.2.3"          # optional, string or list; not_contains too
+    cert_days = 14                      # optional: FAIL when the certificate expires within N days
+    max_ms   = 2000                     # optional: slower is FAIL
+    vms      = "web"                    # optional: ask each machine of [vms.web] directly (same Host / SNI)
+    # headers = { ... }, timeout = 10, ca = "internal-ca.pem" (relative to this file)
+
     [lint]
     ignore = ["CE105:policies/full-access.json"]   # rule, or rule:glob relative to this file
 
@@ -111,6 +121,21 @@ class VmGroup:
 
 
 @dataclass
+class HttpCheck:
+    name: str
+    url: str
+    status: list[int] = field(default_factory=lambda: [200])
+    contains: list[str] = field(default_factory=list)
+    not_contains: list[str] = field(default_factory=list)
+    cert_days: int | None = None
+    max_ms: int | None = None
+    timeout: float = 10.0
+    headers: dict[str, str] = field(default_factory=dict)
+    ca: Path | None = None
+    vms: str = ""
+
+
+@dataclass
 class PermissionExpectation:
     name: str
     files: list[Path]
@@ -132,6 +157,7 @@ class Config:
     peerings: list[Peering] = field(default_factory=list)
     permissions: list[PermissionExpectation] = field(default_factory=list)
     vms: dict[str, VmGroup] = field(default_factory=dict)
+    http: list[HttpCheck] = field(default_factory=list)
     lint_known_keys: list[str] = field(default_factory=list)
     lint_ignore: list[str] = field(default_factory=list)   # "CE105" or "CE105:<glob relative to this file>"
     agreement: dict = field(default_factory=dict)          # who agreed, when, why
@@ -214,6 +240,9 @@ def parse(raw: dict, path: Path | None = None) -> Config:
     for name, v in raw.get("vms", {}).items():
         cfg.vms[name] = _vm_group(name, v, cfg)
 
+    for i, h in enumerate(_list(raw.get("http"))):
+        cfg.http.append(_http_check(i, h, cfg, base))
+
     for name, p in raw.get("permissions", {}).items():
         files = [(base / f) for f in _list(p.get("files"))]
         if not files:
@@ -274,6 +303,39 @@ def _vm_group(name: str, v: dict, cfg: Config) -> VmGroup:
     select = {str(k): str(x) for k, x in (v.get("select") or {"Role": name}).items()}
     return VmGroup(name, v["site"], count, str(v.get("type", "")), image, min_azs, min_healthy,
                    bool(v.get("imdsv2", True)), select)
+
+
+def _whole(where: str, v, minimum: int = 0) -> int:
+    if not isinstance(v, int) or isinstance(v, bool) or v < minimum:
+        raise ConfigError(f"{where} must be a whole number >= {minimum}, got {v!r}")
+    return v
+
+
+def _http_check(i: int, h: dict, cfg: Config, base: Path) -> HttpCheck:
+    from urllib.parse import urlsplit
+
+    where = f"http[{i}]" + (f" ({h['name']})" if h.get("name") else "")
+    url = str(h.get("url", ""))
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ConfigError(f"{where}.url must be an http:// or https:// URL, got {url!r}")
+    status = [_whole(f"{where}.status", s, 100) for s in _list(h.get("status", 200))]
+    vms = str(h.get("vms", ""))
+    if vms and vms not in cfg.vms:
+        raise ConfigError(f"{where}.vms must name a group of [vms.*], got {vms!r}")
+    if h.get("cert_days") is not None and parts.scheme != "https":
+        raise ConfigError(f"{where}.cert_days needs an https:// URL")
+    try:
+        timeout = float(h.get("timeout", 10))
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"{where}.timeout must be a number of seconds") from e
+    return HttpCheck(
+        name=str(h.get("name") or url), url=url, status=status,
+        contains=[str(x) for x in _list(h.get("contains"))], not_contains=[str(x) for x in _list(h.get("not_contains"))],
+        cert_days=None if h.get("cert_days") is None else _whole(f"{where}.cert_days", h["cert_days"]),
+        max_ms=None if h.get("max_ms") is None else _whole(f"{where}.max_ms", h["max_ms"], 1),
+        timeout=timeout, headers={str(k): str(v) for k, v in (h.get("headers") or {}).items()},
+        ca=(base / h["ca"]) if h.get("ca") else None, vms=vms)
 
 
 def expired(cfg: Config, today: datetime.date | None = None) -> bool:
