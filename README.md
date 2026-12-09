@@ -509,11 +509,7 @@ exit codes and `--json`.
 
 ---
 
-## Versions
-
-`1.YYYYmmdd.1HHmmss`: the release date and time. `cloudexpect --version` shows it, as does
-`"version"` in `--json`. The single source is
-[`src/cloudexpect/_version.py`](./src/cloudexpect/_version.py). For changes, see [CHANGELOG.md](./CHANGELOG.md).
+What changed in each release: [CHANGELOG.md](./CHANGELOG.md).
 
 ## Develop
 
