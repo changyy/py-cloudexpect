@@ -41,7 +41,7 @@ replace = "if False:"
 [[mutation]]
 why  = "a security group admitting more than agreed is a FAIL"
 file = "src/cloudexpect/checks/network.py"
-find = "extra = [r for r in ingress if not any(_rule_matches(r, e) for e in site.ingress)]"
+find = "extra = [r for r in ingress if not any(_rule_matches(r, e, names) for e in site.ingress)]"
 replace = "extra = []"
 
 [[mutation]]
@@ -171,3 +171,33 @@ why  = "health: 5xx from the load balancer itself count too, not only the target
 file = "src/cloudexpect/checks/health.py"
 find = "judge(rep, h, where, req, t5 + e5,"
 replace = "judge(rep, h, where, req, t5,"
+
+[[mutation]]
+why  = "a rule from another security group matches only the group the agreement names"
+file = "src/cloudexpect/checks/network.py"
+find = 'return any(s.startswith("@sg:") and s[4:] in names.get(ref, set()) for s in exp.sources)'
+replace = 'return any(s.startswith("@sg:") for s in exp.sources)'
+
+[[mutation]]
+why  = "a rule pinned to one security group fails on any other group"
+file = "src/cloudexpect/checks/network.py"
+find = 'if exp.sg is not None and exp.sg not in names.get(rule.get("GroupId", ""), set()):'
+replace = 'if False:'
+
+[[mutation]]
+why  = "isolated sites: a route toward the other site's CIDR is FAIL"
+file = "src/cloudexpect/checks/network.py"
+find = 'if net.version != target_net.version or not net.overlaps(target_net):'
+replace = 'if True:'
+
+[[mutation]]
+why  = "isolated sites: only a default route to the internet is exempt, not one to a transit gateway"
+file = "src/cloudexpect/checks/network.py"
+find = 'to_internet = net.prefixlen == 0 and ('
+replace = 'to_internet = net.prefixlen == 0 or ('
+
+[[mutation]]
+why  = "plan never builds rules it can't build (security group references)"
+file = "src/cloudexpect/build/network.py"
+find = "    if only:\n        rep.add(Status.ERROR, \"plan.check-only\""
+replace = "    if False:\n        rep.add(Status.ERROR, \"plan.check-only\""

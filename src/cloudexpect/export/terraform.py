@@ -8,8 +8,8 @@ from __future__ import annotations
 import json
 import re
 
-from ..build.network import desired_rules, subnet_cidrs
-from ..config import Config
+from ..build.network import check_only_rules, desired_rules, subnet_cidrs
+from ..config import Config, ConfigError
 
 
 def _id(name: str) -> str:
@@ -52,6 +52,10 @@ def _align(text: str) -> str:
 
 
 def render(cfg: Config) -> str:
+    only = check_only_rules(cfg)
+    if only:
+        raise ConfigError(f"export terraform: {', '.join(only)} use a source security group (@sg:NAME) or a pinned "
+                          "group (sg): those are checked by `cloudexpect network`, not exported")
     project = cfg.tags.get("Project", "cloudexpect")
     default_tags = {**cfg.tags, "ManagedBy": "terraform"}
     if cfg.expires:

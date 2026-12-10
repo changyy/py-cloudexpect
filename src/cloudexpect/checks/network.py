@@ -1,9 +1,13 @@
 """Network as expected? Per site: VPC (by tags + CIDR), subnets, internet gateway, security group ingress
-(exactly the expected rules, nothing more). Per peering: active, routes both ways, private zone on both VPCs.
+(exactly the expected rules, nothing more; sources may be other security groups, rules may be pinned to one
+group). Per peering: active, routes both ways, private zone on both VPCs. Per isolated pair: no peering and
+no route toward the other's CIDR.
 
 TODO = not built yet, FAIL = built but different, ERROR = could not check (sign-in, permission).
 """
 from __future__ import annotations
+
+import ipaddress
 
 from ..aws import classify, explain_denied, short
 from ..config import Config, Ingress, Site, expired
@@ -42,22 +46,47 @@ def _tag_filters(tags: dict[str, str]) -> list[dict]:
     return [{"Name": f"tag:{k}", "Values": [v]} for k, v in tags.items()]
 
 
-def _rule_matches(rule: dict, exp: Ingress) -> bool:
+def _rule_matches(rule: dict, exp: Ingress, names: dict[str, set[str]] | None = None) -> bool:
+    """Does an AWS rule match the expectation? `names` maps security group ids to their names (GroupName and
+    Name tag); without it, rules on or from named security groups never match."""
+    names = names or {}
     proto = str(rule.get("IpProtocol", "")).lower()
     want = {"icmp": "icmp", "tcp": "tcp", "udp": "udp", "-1": "-1", "all": "-1"}.get(exp.proto, exp.proto)
     if proto != want:
         return False
     if exp.port is not None and not (rule.get("FromPort") == exp.port and rule.get("ToPort") == exp.port):
         return False
-    return rule.get("CidrIpv4") in exp.sources
+    if exp.sg is not None and exp.sg not in names.get(rule.get("GroupId", ""), set()):
+        return False
+    ref = (rule.get("ReferencedGroupInfo") or {}).get("GroupId")
+    if ref:
+        return any(s.startswith("@sg:") and s[4:] in names.get(ref, set()) for s in exp.sources)
+    return rule.get("CidrIpv4") is not None and rule.get("CidrIpv4") in exp.sources
 
 
-def _describe_rule(rule: dict) -> str:
-    src = rule.get("CidrIpv4") or rule.get("CidrIpv6") or rule.get("PrefixListId") or \
-        (rule.get("ReferencedGroupInfo") or {}).get("GroupId") or "?"
+def _group_names(groups: list[dict]) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for g in groups:
+        tag = {t.get("Key"): t.get("Value") for t in g.get("Tags", [])}.get("Name")
+        out[g["GroupId"]] = {n for n in (g.get("GroupName"), tag) if n}
+    return out
+
+
+def _describe_rule(rule: dict, names: dict[str, set[str]] | None = None) -> str:
+    names = names or {}
+    ref = (rule.get("ReferencedGroupInfo") or {}).get("GroupId")
+    src = rule.get("CidrIpv4") or rule.get("CidrIpv6") or rule.get("PrefixListId") or ref or "?"
+    if ref and names.get(ref):
+        src = f"{ref} ({', '.join(sorted(names[ref]))})"
     port = rule.get("FromPort")
     port = "" if port in (None, -1) else f" port {port}" + (f"-{rule.get('ToPort')}" if rule.get("ToPort") != port else "")
-    return f"{rule.get('IpProtocol')}{port} from {src}"
+    on = rule.get("GroupId")
+    on = f" on {on} ({', '.join(sorted(names[on]))})" if on and names.get(on) else ""
+    return f"{rule.get('IpProtocol')}{port} from {src}{on}"
+
+
+def _describe_exp(e: Ingress, src: str) -> str:
+    return f"{e.proto}{'' if e.port is None else f' port {e.port}'} from {src}" + (f" on {e.sg}" if e.sg else "")
 
 
 def _check_site(rep: Report, cfg: Config, site: Site, ec2) -> dict | None:
@@ -101,27 +130,86 @@ def _check_site(rep: Report, cfg: Config, site: Site, ec2) -> dict | None:
                     Filters=[{"Name": "vpc-id", "Values": [vpc]}] + _tag_filters(cfg.tags))
         if sgs is not None:
             ids = [g["GroupId"] for g in sgs.get("SecurityGroups", [])]
+            names = _group_names(sgs.get("SecurityGroups", []))
             if not ids:
                 rep.add(Status.FAIL, "network.sg", "no security group carrying the tags in this VPC", where=where)
             else:
                 rr = _call(rep, where, "list security group rules", ec2.describe_security_group_rules,
                            Filters=[{"Name": "group-id", "Values": ids}])
+                if rr is not None and any(e.check_only for e in site.ingress):
+                    # names of every group in the VPC: a rule may come from a group without the agreement's tags
+                    every = _call(rep, where, "list security groups", ec2.describe_security_groups,
+                                  Filters=[{"Name": "vpc-id", "Values": [vpc]}])
+                    names = {**_group_names((every or {}).get("SecurityGroups", [])), **names}
                 if rr is not None:
                     ingress = [r for r in rr.get("SecurityGroupRules", []) if not r.get("IsEgress")]
-                    extra = [r for r in ingress if not any(_rule_matches(r, e) for e in site.ingress)]
-                    missing = [f"{e.proto}{'' if e.port is None else f' port {e.port}'} from {src}"
+                    extra = [r for r in ingress if not any(_rule_matches(r, e, names) for e in site.ingress)]
+                    missing = [_describe_exp(e, src)
                                for e in site.ingress for src in e.sources
-                               if not any(_rule_matches(r, Ingress(e.proto, e.port, [src])) for r in ingress)]
+                               if not any(_rule_matches(r, Ingress(e.proto, e.port, [src], e.sg), names) for r in ingress)]
                     if extra:
                         rep.add(Status.FAIL, "network.sg.extra", "security group admits more than expected",
-                                "\n".join(_describe_rule(r) for r in extra), where)
+                                "\n".join(_describe_rule(r, names) for r in extra), where)
                     if missing:
                         rep.add(Status.FAIL, "network.sg.missing", "security group lacks expected rules",
                                 "\n".join(missing), where)
                     if not extra and not missing:
                         rep.add(Status.PASS, "network.sg", f"security group admits exactly the {len(ingress)} expected rules",
                                 where=where)
+    info["region"] = site.region
     return info
+
+
+_ACTIVE_PEERING = ["active", "pending-acceptance", "provisioning", "initiating-request"]
+
+
+def _check_isolated(rep: Report, cfg: Config, iso, found: dict, clients) -> None:
+    a, b = cfg.sites[iso.a], cfg.sites[iso.b]
+    fa, fb = found.get(iso.a), found.get(iso.b)
+    where = f"isolated {iso.a} / {iso.b}"
+    if not fa or not fb:
+        rep.add(Status.TODO, "network.isolated", "not checked: a VPC is missing", where=where)
+        return
+    problems: list[str] = []
+    seen: set[str] = set()
+    for (region, va, vb) in ((a.region, fa["vpc"], fb["vpc"]), (b.region, fb["vpc"], fa["vpc"])):
+        out = _call(rep, where, "list peering connections", clients("ec2", region).describe_vpc_peering_connections,
+                    Filters=[{"Name": "requester-vpc-info.vpc-id", "Values": [va]},
+                             {"Name": "accepter-vpc-info.vpc-id", "Values": [vb]},
+                             {"Name": "status-code", "Values": _ACTIVE_PEERING}])
+        if out is None:
+            return
+        for pc in out.get("VpcPeeringConnections", []):
+            pid = pc.get("VpcPeeringConnectionId", "?")
+            if pid not in seen:
+                seen.add(pid)
+                problems.append(f"peering {pid} ({(pc.get('Status') or {}).get('Code', 'active')})")
+    for site, f, other in ((a, fa, b), (b, fb, a)):
+        out = _call(rep, where, "list route tables", clients("ec2", site.region).describe_route_tables,
+                    Filters=[{"Name": "vpc-id", "Values": [f["vpc"]]}])
+        if out is None:
+            return
+        target_net = ipaddress.ip_network(other.cidr)
+        for t in out.get("RouteTables", []):
+            for r in t.get("Routes", []):
+                dest = r.get("DestinationCidrBlock")
+                if not dest or r.get("GatewayId") == "local":
+                    continue
+                net = ipaddress.ip_network(dest, strict=False)
+                if net.version != target_net.version or not net.overlaps(target_net):
+                    continue
+                to_internet = net.prefixlen == 0 and (str(r.get("GatewayId", "")).startswith("igw-")
+                                                     or r.get("NatGatewayId") or r.get("EgressOnlyInternetGatewayId"))
+                if to_internet:
+                    continue
+                via = (r.get("VpcPeeringConnectionId") or r.get("TransitGatewayId") or r.get("GatewayId")
+                       or r.get("NatGatewayId") or r.get("NetworkInterfaceId") or r.get("InstanceId") or "?")
+                problems.append(f"{site.name}: route {dest} via {via} in {t.get('RouteTableId')} reaches {other.name} ({other.cidr})")
+    if problems:
+        rep.add(Status.FAIL, "network.isolated", f"{iso.a} and {iso.b} are not isolated", "\n".join(problems), where)
+    else:
+        rep.add(Status.PASS, "network.isolated",
+                f"no peering and no route between {iso.a} ({a.cidr}) and {iso.b} ({b.cidr})", where=where)
 
 
 def _check_routes(rep: Report, where: str, ec2, vpc: str, subnets: list[str], dest: str, pcx: str) -> None:
@@ -198,6 +286,8 @@ def run(cfg: Config, clients) -> Report:
                     rep.add(Status.PASS if zone in names else Status.TODO, "network.private-zone",
                             f"private zone {zone} " + ("attached to " if zone in names else "not attached to ") + site.name,
                             where=where)
+        for iso in cfg.isolated:
+            _check_isolated(rep, cfg, iso, found, clients)
     except Stop:
         pass
     return rep

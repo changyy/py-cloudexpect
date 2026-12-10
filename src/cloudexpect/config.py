@@ -26,6 +26,13 @@
     between      = ["a", "b"]
     private_zone = "lab.internal"       # optional
 
+    # or the opposite, for sites that must never reach each other (instead of peering them):
+    # [[network.isolated]]
+    # between = ["a", "b"]              # FAIL on any peering between them or route to the other's CIDR
+
+    # ingress rules may name another security group and pin a rule to one group (check only):
+    #   { proto = "tcp", port = 3306, from = "@sg:web", sg = "db" }
+
     [vms.web]                           # machines: checked (`cloudexpect vms`), not built
     site     = "a"                      # a site of [network.sites]
     count    = 2                        # running machines expected
@@ -101,7 +108,13 @@ PLANNED = {"gcp", "linode", "digitalocean", "cloudflare"}   # room in the design
 class Ingress:
     proto: str                 # icmp | tcp | udp | -1
     port: int | None           # tcp/udp port (None = any / not applicable)
-    sources: list[str]         # CIDRs
+    sources: list[str]         # CIDRs, or "@sg:NAME" (another security group of the same VPC)
+    sg: str | None = None      # only on this security group (GroupName or Name tag); None = any of the site's
+
+    @property
+    def check_only(self) -> bool:
+        """Uses security-group features that plan / apply / export don't build."""
+        return self.sg is not None or any(s.startswith("@sg:") for s in self.sources)
 
 
 @dataclass
@@ -119,6 +132,12 @@ class Peering:
     a: str
     b: str
     private_zone: str | None = None
+
+
+@dataclass
+class Isolation:
+    a: str
+    b: str
 
 
 @dataclass
@@ -227,6 +246,7 @@ class Config:
     tags: dict[str, str] = field(default_factory=dict)
     sites: dict[str, Site] = field(default_factory=dict)
     peerings: list[Peering] = field(default_factory=list)
+    isolated: list[Isolation] = field(default_factory=list)
     permissions: list[PermissionExpectation] = field(default_factory=list)
     vms: dict[str, VmGroup] = field(default_factory=dict)
     http: list[HttpCheck] = field(default_factory=list)
@@ -300,17 +320,31 @@ def parse(raw: dict, path: Path | None = None) -> Config:
         for i, rule in enumerate(s.get("ingress", [])):
             sources: list[str] = []
             for src in _list(rule.get("from")):
+                if str(src).startswith("@sg:") and not str(src)[4:].strip():
+                    raise ConfigError(f"network.sites.{name}.ingress[{i}].from: '@sg:' needs a security group name")
                 sources.extend(all_cidrs if src == "@sites" else [src])
             if not sources:
                 raise ConfigError(f"network.sites.{name}.ingress[{i}]: 'from' is required")
             proto = str(rule.get("proto", "tcp")).lower()
-            cfg.sites[name].ingress.append(Ingress(proto, rule.get("port"), sources))
+            sg = rule.get("sg")
+            if sg is not None and not str(sg).strip():
+                raise ConfigError(f"network.sites.{name}.ingress[{i}].sg: a security group name is required")
+            cfg.sites[name].ingress.append(Ingress(proto, rule.get("port"), sources, str(sg) if sg is not None else None))
 
     for p in _list(net.get("peering")):
         between = p.get("between", [])
         if len(between) != 2 or any(b not in cfg.sites for b in between):
             raise ConfigError(f"network.peering.between must name two sites of network.sites, got {between}")
         cfg.peerings.append(Peering(between[0], between[1], p.get("private_zone")))
+
+    peered = {frozenset((p.a, p.b)) for p in cfg.peerings}
+    for p in _list(net.get("isolated")):
+        between = p.get("between", [])
+        if len(between) != 2 or between[0] == between[1] or any(b not in cfg.sites for b in between):
+            raise ConfigError(f"network.isolated.between must name two different sites of network.sites, got {between}")
+        if frozenset(between) in peered:
+            raise ConfigError(f"network: sites {between[0]} and {between[1]} can't be both peered and isolated")
+        cfg.isolated.append(Isolation(between[0], between[1]))
 
     for name, v in raw.get("vms", {}).items():
         cfg.vms[name] = _vm_group(name, v, cfg)

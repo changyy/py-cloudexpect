@@ -33,7 +33,7 @@ with a build identity and a person's yes.
 |---|---------|-----|
 | 1 | Lint IAM / SCP policy documents, offline | No AWS account, no dependencies; rules CE001–CE107 below |
 | 2 | "This policy set **may** / **may not** do X" | Per-action expectations in `expect.toml`, including *must allow* (CE201 / CE202) |
-| 3 | The network as designed, read-only | Per region: VPC by tags + CIDR, subnets, internet gateway, security group ingress **exactly** as expected. Between regions: peering, routes both ways, private hosted zone |
+| 3 | The network as designed, read-only | Per region: VPC by tags + CIDR, subnets, internet gateway, security group ingress **exactly** as expected (per group if you name it; sources may be other groups). Between regions: peering, routes both ways, private hosted zone; or **isolated**: no peering, no route to the other side |
 | 4 | `TODO` vs `FAIL` vs `ERROR` | Exit `3` not built yet, `1` differs, `2` could not check (not signed in, no permission); `0` as expected |
 | 5 | Machine-readable | `--json` with the tool version; `--junit FILE` for CI |
 | 6 | Nothing hard-coded | Regions, CIDRs, tags, account and permissions all come from your expectation file |
@@ -140,6 +140,36 @@ Result: differs from what is expected (5 PASS, 1 FAIL)
 ```
 
 Routes are checked in every route table in use, including the main table when a subnet falls back to it.
+
+**Security groups by name.** A source can be another security group of the same VPC (`"@sg:NAME"`), and
+`sg = "NAME"` pins a rule to one group, so each group is checked exactly. NAME is the group name or its
+`Name` tag. A typical web + database pair:
+
+```toml
+ingress = [ { proto = "tcp", port = 443,  from = "203.0.113.0/24",            sg = "web" },
+            { proto = "tcp", port = 3306, from = ["203.0.113.0/24", "@sg:web"], sg = "db" } ]
+```
+
+These are checked only: `plan`, `apply` and `export terraform` refuse them (they build one group per site
+from CIDRs), so build such groups with your IaC.
+
+**Isolated sites.** For sites that must never reach each other (e.g. two copies of an environment kept
+apart), say so instead of leaving it implicit:
+
+```toml
+[[network.isolated]]
+between = ["a", "b"]
+```
+
+```
+== isolated a / b
+[FAIL] a and b are not isolated
+       a: route 10.0.0.0/8 via tgw-0abc… in rtb-0123… reaches b (10.101.0.0/16)
+```
+
+Any peering between the two VPCs (active or pending) is FAIL, and so is any route in either VPC toward the
+other's CIDR, through anything: peering, transit gateway, an appliance. A default route to the internet
+gateway or a NAT gateway doesn't count. A pair can't be both peered and isolated.
 
 ### 4. Plan and apply (network only)
 

@@ -300,8 +300,9 @@ def cmd_export(args) -> int:
     if target.exists() and not args.force:
         print(f"cloudexpect export: {target} exists (use --force to overwrite)", file=sys.stderr)
         return 2
+    text = terraform.render(cfg)     # refuses what it can't export before anything is written
     out.mkdir(parents=True, exist_ok=True)
-    target.write_text(terraform.render(cfg))
+    target.write_text(text)
     print(f"wrote {target}. Terraform owns what it builds (tag ManagedBy=terraform); cloudexpect apply/destroy\n"
           f"won't touch it, and `cloudexpect network -c {args.config}` still checks it.\n"
           f"  cd {out} && terraform init && terraform plan")

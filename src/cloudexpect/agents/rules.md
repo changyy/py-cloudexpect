@@ -40,7 +40,9 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
 ## Building (only when the user wants it built)
 
 cloudexpect builds networks only (VPC, subnets, internet gateway, routes, security groups, peering,
-private zone). Machines (`[vms.*]`) are checked, not launched. For anything else, say so; don't improvise.
+private zone). Machines (`[vms.*]`) are checked, not launched. Rules with `@sg:NAME` or `sg` and
+`[[network.isolated]]` are checked only: plan refuses the first; build those groups with the user's IaC.
+For anything else, say so; don't improvise.
 
 1. `cloudexpect plan -c {expect} --profile <read-only profile> --out plan.json`. Show the user the steps.
    Exit 1 is a **conflict**: something of the agreement exists but isn't cloudexpect's. Report it, don't

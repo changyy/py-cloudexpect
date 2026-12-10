@@ -1,5 +1,19 @@
 # Changelog
 
+## UNRELEASED
+
+- `network`: security groups by name.
+  - An ingress source can be another security group of the same VPC: `from = "@sg:web"` (group name or
+    `Name` tag, also a group without the agreement's tags).
+  - `sg = "db"` pins a rule to one group, so each group is checked exactly; a rule on the wrong group is
+    FAIL.
+  - A rule from a group shows the group's name in the report.
+  - Checked only: `plan`, `apply` and `export terraform` refuse these rules (ERROR / exit 2) instead of
+    building something else.
+- `network`: `[[network.isolated]] between = ["a", "b"]` for sites that must never reach each other: FAIL
+  on any peering between them (active or pending) or any route in either VPC toward the other's CIDR; a
+  default route to the internet or NAT gateway doesn't count. A pair can't be both peered and isolated.
+
 ## 1.20261209.1104632
 
 - `cloudexpect health -c expect.toml`: service health over the last `window`.

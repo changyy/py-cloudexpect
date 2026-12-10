@@ -65,7 +65,12 @@ SCHEMA: dict = {
                                         "proto": {"enum": ["icmp", "tcp", "udp", "-1", "all"], "default": "tcp"},
                                         "port": {"type": "integer", "minimum": 0, "maximum": 65535},
                                         "from": {"oneOf": [{"type": "string"}, _STR_LIST],
-                                                 "description": "CIDR(s), or \"@sites\" for the CIDRs of all sites"},
+                                                 "description": ("CIDR(s), \"@sites\" for the CIDRs of all sites, or "
+                                                                 "\"@sg:NAME\" for another security group of the same "
+                                                                 "VPC (GroupName or Name tag; check only)")},
+                                        "sg": {"type": "string",
+                                               "description": ("only on this security group (GroupName or Name tag): "
+                                                               "exact rules per group; check only")},
                                     },
                                 },
                             },
@@ -74,6 +79,12 @@ SCHEMA: dict = {
                 },
                 "peering": {
                     "oneOf": [{"$ref": "#/$defs/peering"}, {"type": "array", "items": {"$ref": "#/$defs/peering"}}],
+                },
+                "isolated": {
+                    "description": ("pairs of sites that must never reach each other: FAIL on any peering between "
+                                    "them or any route toward the other's CIDR (a default route to the internet "
+                                    "gateway or NAT doesn't count)"),
+                    "oneOf": [{"$ref": "#/$defs/isolated"}, {"type": "array", "items": {"$ref": "#/$defs/isolated"}}],
                 },
             },
         },
@@ -225,6 +236,13 @@ SCHEMA: dict = {
                 "between": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2,
                             "description": "two site names"},
                 "private_zone": {"type": "string", "description": "private DNS zone attached to both VPCs"},
+            },
+        },
+        "isolated": {
+            "type": "object", "additionalProperties": False, "required": ["between"],
+            "properties": {
+                "between": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2,
+                            "description": "two site names"},
             },
         },
     },

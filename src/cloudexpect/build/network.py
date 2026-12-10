@@ -84,6 +84,12 @@ def subnet_cidrs(site: Site) -> list[str]:
     return [str(subs[i + 1]) for i in range(site.subnets or 0)]
 
 
+def check_only_rules(cfg: Config) -> list[str]:
+    """Ingress rules plan / apply / export can't build (security group references, pinned groups)."""
+    return [f"network.sites.{site.name}.ingress[{i}]" for site in cfg.sites.values()
+            for i, e in enumerate(site.ingress) if e.check_only]
+
+
 def desired_rules(site: Site) -> list[tuple[str, int, int, str]]:
     """(protocol, from, to, cidr) per agreed ingress rule and source."""
     out = []
@@ -258,6 +264,13 @@ def plan(cfg: Config, clients) -> tuple[Report, list[Step]]:
     if not cfg.tags:
         rep.add(Status.ERROR, "plan.tags", "[target] tags are required for plan / apply",
                 "cloudexpect finds what it built by these tags (plus ManagedBy=cloudexpect)")
+        return rep, []
+    only = check_only_rules(cfg)
+    if only:
+        rep.add(Status.ERROR, "plan.check-only", "these ingress rules are checked, not built, by cloudexpect",
+                "\n".join(only) + "\nA source security group (@sg:NAME) or a rule pinned to one group (sg) is for "
+                "`cloudexpect network` only. Build those groups with your IaC; plan / apply build one group per site "
+                "from CIDRs.", "agreement")
         return rep, []
     if not _account_ok(rep, cfg, clients):
         return rep, []
