@@ -201,3 +201,33 @@ why  = "plan never builds rules it can't build (security group references)"
 file = "src/cloudexpect/build/network.py"
 find = "    if only:\n        rep.add(Status.ERROR, \"plan.check-only\""
 replace = "    if False:\n        rep.add(Status.ERROR, \"plan.check-only\""
+
+[[mutation]]
+why  = "cost: running above the agreed monthly cap is FAIL"
+file = "src/cloudexpect/checks/cost.py"
+find = "if cap is not None and acc.total > cap:"
+replace = "if False:"
+
+[[mutation]]
+why  = "cost: a total is never claimed when part of the inventory couldn't be read"
+file = "src/cloudexpect/checks/cost.py"
+find = "if rep.count(Status.ERROR) == errors_before:"
+replace = "if True:"
+
+[[mutation]]
+why  = "cost: a used-up budget is FAIL, not a warning"
+file = "src/cloudexpect/checks/cost.py"
+find = "if limit and actual >= limit:"
+replace = "if False:"
+
+[[mutation]]
+why  = "cost: only what carries the agreement's tags is counted (a shared account has other things)"
+file = "src/cloudexpect/checks/cost.py"
+find = "        if not _tags_match(d.get(\"TagList\"), cfg.tags):\n            continue\n"
+replace = ""
+
+[[mutation]]
+why  = "check: the exit code is the worst of every section"
+file = "src/cloudexpect/cli.py"
+find = "        rep.extend(runs[name]().results)"
+replace = "        runs[name]()"

@@ -15,6 +15,11 @@
   cloudexpect http -c expect.toml [--target ADDR[:PORT] ...] [--only NAME ...] [--profile NAME] [--json]
       From outside: status, content, certificate and time of each [[http]] URL; per machine with
       `vms = ...` or --target (the gate of a rolling update).
+  cloudexpect cost -c expect.toml [--profile NAME] [--json]
+      Read-only: USD/month of what carries the agreement's tags (list prices) against max_monthly_usd, and
+      the room left in AWS Budgets ([cost] budget). Free calls only; never Cost Explorer.
+  cloudexpect check -c expect.toml [--profile NAME] [--json] [--junit FILE]
+      Read-only: every check the file has a section for (network, vms, lb, http, cost), one exit code.
   cloudexpect perms -c expect.toml --as NAME=PROFILE [--as ...] [--json]
       Read-only: the policy deployed for each identity vs your files (drift), and may / may not, live.
   cloudexpect leftovers -c expect.toml [--profile NAME] [--json]
@@ -265,6 +270,44 @@ def cmd_health(args, clients=None) -> Report:
     return health.run(cfg, clients or boto3_factory(args.profile), args.only)
 
 
+def cmd_cost(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .checks import cost
+
+    cfg = load(args.config)
+    return cost.run(cfg, clients or boto3_factory(args.profile))
+
+
+def check_sections(cfg) -> list[str]:
+    """The read-only checks an expectation file asks for, in the order `check` runs them."""
+    return [name for name, wanted in (("network", bool(cfg.sites)), ("vms", bool(cfg.vms)), ("lb", bool(cfg.lbs)),
+                                      ("http", bool(cfg.http)),
+                                      ("cost", bool(cfg.cost.budget) or cfg.max_monthly_usd is not None)) if wanted]
+
+
+def cmd_check(args, clients=None) -> Report:
+    from .checks import cost, http, lb, network, vms
+
+    cfg = load(args.config)
+    rep = Report(agreement=cfg.agreement)
+    sections = check_sections(cfg)
+    if not sections:
+        rep.add(Status.ERROR, "config", "nothing to check: the file has no [network], [vms], [lb], [[http]] or cost cap",
+                "See: cloudexpect schema")
+        return rep
+    needs_aws = any(n != "http" for n in sections) or any(c.vms for c in cfg.http)
+    if clients is None and needs_aws:
+        from .aws import boto3_factory
+        clients = boto3_factory(args.profile)
+    rep.add(Status.PASS, "check.sections", "checked: " + ", ".join(sections), where="check")
+    runs = {"network": lambda: network.run(cfg, clients), "vms": lambda: vms.run(cfg, clients, False),
+            "lb": lambda: lb.run(cfg, clients), "http": lambda: http.run(cfg, clients, None, None),
+            "cost": lambda: cost.run(cfg, clients)}
+    for name in sections:
+        rep.extend(runs[name]().results)
+    return rep
+
+
 def cmd_http(args, clients=None) -> Report:
     from .checks import http
 
@@ -490,6 +533,18 @@ def main(argv: list[str] | None = None) -> int:
     hp.add_argument("--json", action="store_true")
     hp.set_defaults(fn=cmd_http)
 
+    cp = sub.add_parser("cost", help="read-only: USD/month of what carries the agreement's tags, and budget room")
+    cp.add_argument("-c", "--config", required=True)
+    cp.add_argument("--profile", help="AWS profile (default: the usual AWS environment)")
+    cp.add_argument("--json", action="store_true")
+    cp.set_defaults(fn=cmd_cost)
+
+    ck = sub.add_parser("check", help="read-only: every check the file has a section for, one exit code")
+    ck.add_argument("-c", "--config", required=True)
+    ck.add_argument("--profile", help="AWS profile, read-only (default: the usual AWS environment)")
+    ck.add_argument("--json", action="store_true")
+    ck.set_defaults(fn=cmd_check)
+
     pm = sub.add_parser("perms", help="read-only: is the deployed policy the one in your files; may / may not, live")
     pm.add_argument("-c", "--config", required=True)
     pm.add_argument("--as", dest="as_", action="append", metavar="NAME=PROFILE",
@@ -538,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
                          "SKILL.md), a section in AGENTS.md, or both. An existing expect.toml is kept")
     ip.set_defaults(fn=cmd_init, raw=True)
 
-    for sp_ in (lp, np, vp, bp, hl, hp, pm, lp2, pp, app, dp):
+    for sp_ in (lp, np, vp, bp, hl, hp, cp, ck, pm, lp2, pp, app, dp):
         sp_.add_argument("--junit", metavar="FILE", help="also write the results as JUnit XML (for CI)")
 
     args = ap.parse_args(argv)

@@ -2,6 +2,17 @@
 
 ## UNRELEASED
 
+- `cloudexpect cost -c expect.toml`: what the agreement costs while it runs, read-only.
+  - Everything carrying the agreement's tags in its regions: machines (stopped ones cost only their
+    volumes), volumes, public IPv4 addresses (attached or not, a public database's too), databases and their
+    storage, NAT gateways, and load balancers with `[cost] load_balancers = true` or `[lb.*]`.
+  - List prices from the Pricing API (730 hours a month); FAIL above `[target] max_monthly_usd`. A type
+    without a list price is a WARN and the total a lower bound. Traffic-based charges are named, not guessed.
+  - `[cost] budget = "*"` (or a name): AWS Budgets spent, forecast and the room left; WARN from
+    `warn_percent` (80) or a forecast over the limit, FAIL when the limit is reached.
+  - Free calls only (Pricing, Budgets); Cost Explorer is never called.
+- `cloudexpect check -c expect.toml`: every read-only check the file has a section for (network, vms, lb,
+  http, cost), one report, one exit code (the worst), `--json` / `--junit` as usual.
 - `network`: security groups by name.
   - An ingress source can be another security group of the same VPC: `from = "@sg:web"` (group name or
     `Name` tag, also a group without the agreement's tags).

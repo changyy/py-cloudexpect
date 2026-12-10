@@ -47,6 +47,8 @@ with a build identity and a person's yes.
 | 14 | From outside, per machine | `http`: status, content (the version being rolled out), certificate days left, time; each machine of a `[vms]` group, or `--target` |
 | 15 | Load balancers for zero downtime | `lb`: listeners exactly as agreed, healthy targets in enough AZs, every machine a target, and how many can be taken out for an update |
 | 16 | Service health on a schedule | `health`: 5xx share, p95 and traffic over the last window, from load balancer metrics and access logs; once for Jenkins / cron, or `--interval 30m` |
+| 17 | What it costs while it runs | `cost`: USD/month of everything carrying the agreement's tags (machines, volumes, public IPv4, databases, NAT, load balancers) from list prices, against your cap; budget spent, forecast and room left. Free calls only, never Cost Explorer |
+| 18 | One command for agents and cron | `check`: every read-only section the file has (network, vms, lb, http, cost), one report, one exit code |
 
 ---
 
@@ -522,6 +524,52 @@ pipeline {
 Needs `cloudwatch:GetMetricData` and `elasticloadbalancing:DescribeLoadBalancers` (lb), and
 `ssm:SendCommand` + `ssm:GetCommandInvocation` (access_log).
 
+### 8e. What it costs (`cost`), and everything at once (`check`)
+
+```bash
+cloudexpect cost  -c expect.toml --profile my-readonly
+cloudexpect check -c expect.toml --profile my-readonly --junit cloudexpect.xml
+```
+
+```toml
+[target]
+max_monthly_usd = 120          # cost FAILs when what runs costs more (plan already refuses above it)
+
+[cost]
+budget       = "*"             # optional: AWS Budgets, "*" = every cost budget, or one name
+warn_percent = 80              # WARN from this share of a budget
+# load_balancers = true        # count them too (needs elasticloadbalancing read; on with [lb.*])
+```
+
+```
+== region ap-northeast-3
+[PASS] 1 × t4g.small running: USD 15.91/month
+[PASS] 20 GiB gp3 volumes: USD 1.92/month
+[PASS] database demo-db: db.t4g.micro mysql: USD 18.25/month
+[PASS] 2 public IPv4 address(es): USD 7.30/month
+
+== agreement
+[PASS] USD 46.14/month while running (AWS list prices (on demand) from the Pricing API; ...), cap USD 120
+
+== budgets
+[WARN] monthly: USD 83.10 of 100.00 spent (83 %), room USD 16.90; forecast USD 97.40
+```
+
+- Counted: everything carrying the agreement's tags in its regions, plus the volumes of its machines.
+  Stopped machines cost only their volumes. Each public IPv4 address counts, attached or not (a public
+  database has one too).
+- Not counted: data transfer, requests, load balancer capacity units, snapshots. They depend on traffic;
+  the report says so instead of guessing. A type without a list price is a WARN, and the total is then a
+  lower bound.
+- Calls: Pricing (`pricing:GetProducts`) and Budgets (`budgets:ViewBudget`) are free. Cost Explorer charges
+  per request, so `cost` never calls it, and it's safe on a schedule.
+- Budgets are read in the checked account. In an organization the budget often lives in the management
+  account instead; then leave out `[cost] budget` and check it there.
+
+`check` runs `network`, `vms`, `lb`, `http` and `cost` (when there's a cap or `[cost] budget`), whichever
+the file has, and exits with the worst result. It never runs anything that changes the cloud, nor `--probe`
+or `health` (they run commands on the machines).
+
 ### 9. In CI (Jenkins, GitLab, GitHub)
 
 Every command that reports results takes `--junit FILE`: one test case per result. FAIL is a failure,
@@ -595,15 +643,16 @@ guide for adding one.
 **Done (AWS):**
 - **Policies:** lint (IAM / SCP documents), may / may not offline, and the deployed policy against the
   files (`perms`).
-- **Network:** check, `plan` with a cost estimate, `apply` / `destroy` (network only, guard rails: pinned
+- **Network:** check (security groups by name, isolated sites), `plan` with a cost estimate, `apply` / `destroy` (network only, guard rails: pinned
   account, allowed regions, `ExpiresAt`, monthly cost cap), `leftovers`, and `export terraform`.
 - **Deployment gates:**
   - `vms` (image, AZ spread, health) with `--probe` (packages, services, git on each machine);
   - `lb` (listeners, healthy targets, how many can go out for an update);
   - `http` (status, content, certificate, per machine);
   - `health` (5xx share, p95, traffic, from load balancer metrics and access logs; on a schedule).
-- **For CI and agents:** `--junit`, `--json`, timestamped reports, `schema`, `init --agent`, and refusals
-  that name the action and the layer.
+- **Running costs:** `cost` (run-rate from list prices against the cap, AWS Budgets room), free calls only.
+- **For CI and agents:** `check` (everything at once), `--junit`, `--json`, timestamped reports, `schema`,
+  `init --agent`, and refusals that name the action and the layer.
 
 **Not yet:**
 
@@ -612,7 +661,11 @@ guide for adding one.
 | `plan` marks steps that may interrupt traffic, and checks ahead that the policies allow the machines | ⬜ |
 | Separating the AWS adapter from the shared rules (the start for a second provider; see PROVIDERS.md) | ⬜ |
 | An MCP server: schema / check / plan, with apply behind a confirmation | ⬜ |
-| Cost by tag (Cost Explorer) | ⬜ |
+| `snapshot`: the cloud's state as a sorted file for git, and `--diff` against an earlier one | ⬜ |
+| Guard rails for agents: plan refuses CIDRs that overlap existing VPCs; apply only a plan a person approved | ⬜ |
+| Recovery readiness: backups and images recent enough to get back | ⬜ |
+| Databases (read-only), public DNS delegation, certificate issuer | ⬜ |
+| Actual cost by tag (Cost Explorer, on request only) | ⬜ |
 | Partitions `aws-cn`, `aws-us-gov` | ⬜ |
 
 cloudexpect doesn't deploy software. Your deployment flow does, and cloudexpect checks each step against

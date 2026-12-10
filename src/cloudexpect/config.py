@@ -77,6 +77,11 @@
     vms      = "web"                    # optional: ask each machine of [vms.web] directly (same Host / SNI)
     # headers = { ... }, timeout = 10, ca = "internal-ca.pem" (relative to this file)
 
+    [cost]                              # `cloudexpect cost`: run-rate of what carries the tags (cap: max_monthly_usd)
+    budget       = "*"                  # optional: report AWS Budgets ("*" = every cost budget, or one name)
+    warn_percent = 80                   # WARN when this share of a budget is spent
+    load_balancers = false              # count load balancers (needs elasticloadbalancing read; on with [lb.*])
+
     [lint]
     ignore = ["CE105:policies/full-access.json"]   # rule, or rule:glob relative to this file
 
@@ -132,6 +137,13 @@ class Peering:
     a: str
     b: str
     private_zone: str | None = None
+
+
+@dataclass
+class Cost:
+    budget: str = ""             # AWS Budgets name to report, "*" = every cost budget, "" = don't read budgets
+    warn_percent: float = 80.0   # WARN when this share of the budget is spent
+    load_balancers: bool = False  # count load balancers too (needs elasticloadbalancing read); on with [lb.*]
 
 
 @dataclass
@@ -247,6 +259,7 @@ class Config:
     sites: dict[str, Site] = field(default_factory=dict)
     peerings: list[Peering] = field(default_factory=list)
     isolated: list[Isolation] = field(default_factory=list)
+    cost: Cost = field(default_factory=Cost)
     permissions: list[PermissionExpectation] = field(default_factory=list)
     vms: dict[str, VmGroup] = field(default_factory=dict)
     http: list[HttpCheck] = field(default_factory=list)
@@ -380,6 +393,13 @@ def parse(raw: dict, path: Path | None = None) -> Config:
         outside = sorted({f"{n} ({s.region})" for n, s in cfg.sites.items() if s.region not in cfg.allowed_regions})
         if outside:
             raise ConfigError(f"site(s) outside [target] regions {cfg.allowed_regions}: {', '.join(outside)}")
+    c = raw.get("cost", {})
+    try:
+        cfg.cost = Cost(str(c.get("budget", "")), float(c.get("warn_percent", 80)), bool(c.get("load_balancers", False)))
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"[cost] warn_percent must be a number, got {c.get('warn_percent')!r}") from e
+    if not 0 < cfg.cost.warn_percent <= 100:
+        raise ConfigError(f"[cost] warn_percent must be between 0 and 100, got {cfg.cost.warn_percent:g}")
     ag = raw.get("agreement", {})
     if ag and not isinstance(ag, dict):
         raise ConfigError("[agreement] must be a table")

@@ -11,7 +11,9 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
 2. **Agree, then write.** Discuss the design with the user. Write it in `{expect}`, and keep
    `[agreement]` true: `summary`, `agreed_by`, `date`, `reason`. When the design changes, change both,
    so `git diff {expect}` shows what was agreed.
-3. **Check, read-only:** `cloudexpect network -c {expect} --profile <read-only profile>`. Only if the file has
+3. **Check, read-only:** `cloudexpect check -c {expect} --profile <read-only profile>` runs every section the
+   file has (network, vms, lb, http, cost) with one exit code; the single checks below give the details.
+   `cloudexpect network -c {expect} --profile <read-only profile>`. Only if the file has
    `[permissions.*]`:
    - `cloudexpect lint -c {expect}` (the policy files, offline);
    - `cloudexpect perms -c {expect} --as NAME=PROFILE` (what is deployed for that identity, against the files).
@@ -25,6 +27,10 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
 
    If it has `[health.*]`: `cloudexpect health -c {expect}` (5xx share, response time, traffic over the
    last window). For a schedule, suggest Jenkins or cron (see the README), not a terminal loop.
+
+   `cloudexpect cost -c {expect} --profile <read-only profile>`: what it costs per month while it runs, and
+   the budget room. Tell the user before proposing anything that adds cost; never call Cost Explorer on a
+   schedule (it charges per request).
 
    `cloudexpect leftovers -c {expect} --profile <read-only profile>` shows tagged resources the agreement
    doesn't describe.

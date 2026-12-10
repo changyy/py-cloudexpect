@@ -40,7 +40,7 @@ SCHEMA: dict = {
                 "regions": {**_STR_LIST, "description": "guard rail: sites may only be in these regions"},
                 "expires": {"type": "string", "description": "YYYY-MM-DD: apply tags ExpiresAt; check and plan warn after it"},
                 "max_monthly_usd": {"type": "number", "minimum": 0,
-                                    "description": "cost cap: plan (and so apply) refuses when the estimate is above it"},
+                                    "description": "cost cap: plan (and so apply) refuses when the estimate is above it; `cost` FAILs when what runs costs more"},
             },
         },
         "network": {
@@ -219,6 +219,18 @@ SCHEMA: dict = {
                     "allow": _STR_LIST,
                     "deny": _STR_LIST,
                 },
+            },
+        },
+        "cost": {
+            "type": "object", "additionalProperties": False,
+            "description": ("`cloudexpect cost`: USD/month of everything carrying the agreement's tags (list prices; "
+                            "FAIL above [target] max_monthly_usd) and, optionally, AWS Budgets"),
+            "properties": {
+                "budget": {"type": "string", "description": "AWS Budgets name to report, or \"*\" for every cost budget"},
+                "warn_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "default": 80,
+                                 "description": "WARN when this share of a budget is spent"},
+                "load_balancers": {"type": "boolean", "default": False,
+                                   "description": "count load balancers too (needs elasticloadbalancing read); on with [lb.*]"},
             },
         },
         "lint": {
