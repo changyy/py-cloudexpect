@@ -44,6 +44,10 @@ path = "src/cloudexpect/_version.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/cloudexpect"]
 
+[tool.uv]
+# `uvx --from <this folder>` rebuilds when any source file changes, not only pyproject.toml.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.md" }]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]

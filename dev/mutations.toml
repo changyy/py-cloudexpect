@@ -205,7 +205,7 @@ replace = "    if False:\n        rep.add(Status.ERROR, \"plan.check-only\""
 [[mutation]]
 why  = "cost: running above the agreed monthly cap is FAIL"
 file = "src/cloudexpect/checks/cost.py"
-find = "if cap is not None and acc.total > cap:"
+find = "if sc.cap is not None and acc.total > sc.cap:"
 replace = "if False:"
 
 [[mutation]]
@@ -223,7 +223,7 @@ replace = "if False:"
 [[mutation]]
 why  = "cost: only what carries the agreement's tags is counted (a shared account has other things)"
 file = "src/cloudexpect/checks/cost.py"
-find = "        if not _tags_match(d.get(\"TagList\"), cfg.tags):\n            continue\n"
+find = "        if not _tags_match(d.get(\"TagList\"), sc.tags):\n            continue\n"
 replace = ""
 
 [[mutation]]
@@ -231,3 +231,33 @@ why  = "check: the exit code is the worst of every section"
 file = "src/cloudexpect/cli.py"
 find = "        rep.extend(runs[name]().results)"
 replace = "        runs[name]()"
+
+[[mutation]]
+why  = "a missing profile or missing credentials is an ERROR (exit 2), not a crash"
+file = "src/cloudexpect/cli.py"
+find = "        if classify(e) != \"sign-in\":"
+replace = "        if True:"
+
+[[mutation]]
+why  = "cost without a file: a database's public address (on an RDS interface) isn't counted twice"
+file = "src/cloudexpect/checks/cost.py"
+find = "        addresses = [a for a in addresses if a.get(\"NetworkInterfaceId\") not in rds_enis]"
+replace = "        pass"
+
+[[mutation]]
+why  = "cost without a file: an unreadable region makes the total say it's incomplete"
+file = "src/cloudexpect/checks/cost.py"
+find = "                total += f\"; incomplete: {len(skipped)} region(s) not read ({', '.join(skipped)})\""
+replace = "                pass"
+
+[[mutation]]
+why  = "cost without a file: regions named with --region must be read, or it could not check"
+file = "src/cloudexpect/checks/cost.py"
+find = "            if sc.from_file or sc.regions or not errors:"
+replace = "            if sc.from_file or not errors:"
+
+[[mutation]]
+why  = "cost: options that would override the file are refused with -c"
+file = "src/cloudexpect/cli.py"
+find = "        if extra:\n            raise ConfigError("
+replace = "        if False:\n            raise ConfigError("

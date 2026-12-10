@@ -47,7 +47,7 @@ with a build identity and a person's yes.
 | 14 | From outside, per machine | `http`: status, content (the version being rolled out), certificate days left, time; each machine of a `[vms]` group, or `--target` |
 | 15 | Load balancers for zero downtime | `lb`: listeners exactly as agreed, healthy targets in enough AZs, every machine a target, and how many can be taken out for an update |
 | 16 | Service health on a schedule | `health`: 5xx share, p95 and traffic over the last window, from load balancer metrics and access logs; once for Jenkins / cron, or `--interval 30m` |
-| 17 | What it costs while it runs | `cost`: USD/month of everything carrying the agreement's tags (machines, volumes, public IPv4, databases, NAT, load balancers) from list prices, against your cap; budget spent, forecast and room left. Free calls only, never Cost Explorer |
+| 17 | What it costs while it runs | `cost`: USD/month of everything carrying the agreement's tags (or, without a file, the whole signed-in account, by tag) (machines, volumes, public IPv4, databases, NAT, load balancers) from list prices, against your cap; budget spent, forecast and room left. Free calls only, never Cost Explorer |
 | 18 | One command for agents and cron | `check`: every read-only section the file has (network, vms, lb, http, cost), one report, one exit code |
 
 ---
@@ -71,6 +71,67 @@ cloudexpect --version
 `cloudexpect` alone has no dependencies (lint). The `[aws]` extra adds boto3 for the AWS checks, which
 use your usual AWS credentials (`--profile`, `AWS_PROFILE`, SSO and so on). Use a **read-only** identity for
 `network` and `plan`, and a separate build identity only for `apply` / `destroy`.
+
+### Sign in to AWS (profiles)
+
+cloudexpect uses the same profiles as the AWS CLI. `cloudexpect -h` lists the ones on your machine.
+
+**With IAM Identity Center (SSO), recommended.** Needs the AWS CLI v2. Ask your AWS admin for the start
+URL, its region, the account and a read-only permission set (e.g. AWS's `ReadOnlyAccess`).
+
+```bash
+aws configure sso
+#   SSO session name (Recommended): my-org
+#   SSO start URL [None]: https://my-org.awsapps.com/start
+#   SSO region [None]: us-east-1
+#   SSO registration scopes [sso:account:access]:        (Enter)
+#   -> a browser opens: sign in and allow
+#   -> pick the account and the role (permission set) from the lists
+#   Default client Region [None]: ap-northeast-1
+#   CLI default output format [None]: json
+#   Profile name [ReadOnlyAccess-111111111111]: demo-readonly
+
+aws sts get-caller-identity --profile demo-readonly     # which account and role this profile is
+cloudexpect cost --profile demo-readonly                # use it
+```
+
+It writes `~/.aws/config` like this; you can also write it by hand, e.g. a second profile for building
+that shares the same sign-in:
+
+```ini
+[sso-session my-org]
+sso_start_url = https://my-org.awsapps.com/start
+sso_region = us-east-1
+sso_registration_scopes = sso:account:access
+
+# check, plan, cost: read-only
+[profile demo-readonly]
+sso_session = my-org
+sso_account_id = 111111111111
+sso_role_name = ReadOnlyAccess
+region = ap-northeast-1
+
+# apply / destroy only
+[profile demo-build]
+sso_session = my-org
+sso_account_id = 111111111111
+sso_role_name = NetworkBuilder
+region = ap-northeast-1
+```
+
+The sign-in lasts hours (set by the admin). When it runs out, cloudexpect says so (exit 2):
+
+```bash
+aws sso login --profile demo-readonly        # or --use-device-code on a machine without a browser
+export AWS_PROFILE=demo-readonly             # optional: then --profile can be left out in this shell
+```
+
+**In CI** there's usually no profile: give the job a role (EC2 instance profile, ECS task role, GitHub
+Actions OIDC, Jenkins credentials) and leave out `--profile`; cloudexpect takes the environment's
+credentials.
+
+**Access keys** (`aws configure --profile NAME`, saved in `~/.aws/credentials`) work too, but they don't
+expire: use them only where nothing else works, and only for a read-only user.
 
 ---
 
@@ -565,6 +626,40 @@ warn_percent = 80              # WARN from this share of a budget
   per request, so `cost` never calls it, and it's safe on a schedule.
 - Budgets are read in the checked account. In an organization the budget often lives in the management
   account instead; then leave out `[cost] budget` and check it there.
+
+Without a file, `cost` counts the signed-in account: every enabled region, everything in it, and every
+cost budget of the account. It only reports (exit 0) unless you give it a cap.
+
+```bash
+cloudexpect cost --profile my-readonly                          # the whole account
+cloudexpect cost --profile my-readonly --by Project             # subtotals per Project value
+cloudexpect cost --profile my-readonly --tag Project=demo --region ap-northeast-1 --region us-west-2
+cloudexpect cost --profile my-readonly --max-monthly-usd 300    # FAIL above it
+```
+
+```
+== identity
+[PASS] account 111111111111 as arn:aws:sts::111111111111:assumed-role/readonly/me: everything in 17 region(s)
+
+== regions
+[WARN] 15 region(s) not read: cannot list machines: ec2:DescribeInstances refused (an SCP denies it)
+
+== total
+[PASS] Project=demo: USD 88.38/month
+[PASS] (no Project): USD 3.65/month
+[PASS] USD 92.03/month while running (...); incomplete: 15 region(s) not read (...)
+```
+
+- The report starts with the account and identity, so you can see what was counted.
+- Which account: `--profile NAME`, or `AWS_PROFILE`, or the environment's credentials (a CI role). With none
+  of these it doesn't guess: the ERROR lists the profiles in `~/.aws/config`, or, when there are none, says
+  how to make one (`aws configure sso`, preferably with a read-only role).
+- A region the identity may not read (an SCP that limits regions, a region not enabled) is a WARN and left
+  out; the total then says it's incomplete. A region you name with `--region` must be readable, or it's an
+  ERROR. If the account may not even list its regions, every region AWS has is tried: name them to be fast.
+- A public database's address is counted once, with the database (AWS also lists it as an address).
+- `--by TAG` works with `-c` too. `--tag`, `--region`, `--max-monthly-usd` and `--load-balancers` are only
+  for the no-file mode; with `-c` the file says what to count.
 
 `check` runs `network`, `vms`, `lb`, `http` and `cost` (when there's a cap or `[cost] budget`), whichever
 the file has, and exits with the worst result. It never runs anything that changes the cloud, nor `--probe`

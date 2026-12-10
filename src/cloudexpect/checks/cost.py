@@ -9,12 +9,18 @@ max_monthly_usd`.
 Budgets (`[cost] budget`): spent this month, forecast and the room left, from AWS Budgets. FAIL when the
 spend reached the limit; WARN at `warn_percent` or when the forecast goes over.
 
+Without a file (`run_account`): the signed-in account, every enabled region (or the ones asked for),
+everything or only what carries the given tags, optionally with subtotals by one tag's value. It only
+reports; a cap given on the command line can FAIL. A region the identity may not read (e.g. an SCP that
+limits regions) is a WARN and left out of the total, which then says so.
+
 Cost Explorer is never called here: it charges per request, so it doesn't belong in a scheduled check.
 """
 from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass, field
 
 from ..config import Config
 from ..result import Report, Status
@@ -98,6 +104,20 @@ class Prices:
         return self.find("AWSELB", {"regionCode": region, "productFamily": family}, r"(^|-)LoadBalancerUsage$", "Hrs")
 
 
+@dataclass
+class Scope:
+    """What to count, from an expectation file or from the command line."""
+    tags: dict[str, str] = field(default_factory=dict)
+    regions: list[str] = field(default_factory=list)       # empty: every enabled region of the account
+    account: str = ""                                      # expected account; empty: whoever is signed in
+    cap: float | None = None
+    budget: str = ""                                       # "", "*" or a budget name
+    warn_percent: float = 80.0
+    load_balancers: bool = False
+    by: str = ""                                           # subtotals by this tag's value
+    from_file: bool = True
+
+
 def _tags_match(tags: list[dict] | None, want: dict[str, str]) -> bool:
     have = {t.get("Key"): t.get("Value") for t in tags or []}
     return all(have.get(k) == v for k, v in want.items())
@@ -107,134 +127,198 @@ def _filters(tags: dict[str, str]) -> list[dict]:
     return [{"Name": f"tag:{k}", "Values": [v]} for k, v in tags.items()]
 
 
+def _pages(rep: Report, where: str, what: str, fn, key: str, token: str = "NextToken", **kw) -> list | None:
+    """Every page of a Describe call (in = out token name, as EC2 / RDS / ELB use them)."""
+    items: list = []
+    for _ in range(100):
+        out = _call(rep, where, what, fn, **kw)
+        if out is None:
+            return None
+        items += out.get(key, [])
+        if not out.get(token):
+            return items
+        kw[token] = out[token]
+    return items
+
+
 class _Lines:
-    def __init__(self):
+    def __init__(self, by: str = ""):
+        self.by = by
         self.total = 0.0
         self.lines: list[tuple[str, str, float]] = []      # (where, what, USD/month)
         self.unpriced: list[tuple[str, str]] = []
+        self.groups: dict[str, float] = {}
 
-    def add(self, where: str, what: str, per_month: float | None) -> None:
+    def group(self, tags: list[dict] | None) -> str:
+        if not self.by:
+            return ""
+        value = {t.get("Key"): t.get("Value") for t in tags or []}.get(self.by)
+        return f"{self.by}={value}" if value is not None else f"(no {self.by})"
+
+    def add(self, where: str, what: str, per_month: float | None, group: str = "") -> None:
+        what = f"[{group}] {what}" if group else what
         if per_month is None:
             self.unpriced.append((where, what))
         else:
             self.total += per_month
             self.lines.append((where, what, per_month))
+            if self.by:
+                self.groups[group] = self.groups.get(group, 0.0) + per_month
+
+    def merge(self, other: "_Lines") -> None:
+        self.total += other.total
+        self.lines += other.lines
+        self.unpriced += other.unpriced
+        for g, usd in other.groups.items():
+            self.groups[g] = self.groups.get(g, 0.0) + usd
 
 
-def _region(rep: Report, cfg: Config, region: str, clients, prices: Prices, acc: _Lines) -> None:
+def _count(d: dict, key, n: int = 1) -> None:
+    d[key] = d.get(key, 0) + n
+
+
+def _region(rep: Report, sc: Scope, region: str, clients, prices: Prices, acc: _Lines) -> None:
     where = f"region {region}"
     ec2 = clients("ec2", region)
-    out = _call(rep, where, "list machines", ec2.describe_instances,
-                Filters=_filters(cfg.tags) + [{"Name": "instance-state-name",
-                                                "Values": ["pending", "running", "stopping", "stopped"]}])
-    if out is None:
+    res = _pages(rep, where, "list machines", ec2.describe_instances, "Reservations",
+                 Filters=_filters(sc.tags) + [{"Name": "instance-state-name",
+                                               "Values": ["pending", "running", "stopping", "stopped"]}])
+    if res is None:
         return
-    machines = [i for r in out.get("Reservations", []) for i in r.get("Instances", [])]
-    attached = {m["BlockDeviceMappings"][j]["Ebs"]["VolumeId"]
-                for m in machines for j in range(len(m.get("BlockDeviceMappings", [])))
-                if m["BlockDeviceMappings"][j].get("Ebs", {}).get("VolumeId")}
-    running: dict[str, int] = {}
-    stopped = 0
+    machines = [i for r in res for i in r.get("Instances", [])]
+    owner: dict[str, str] = {}                         # volume id -> group of its machine
+    running: dict[tuple[str, str], int] = {}
+    stopped: dict[str, int] = {}
     for m in machines:
+        g = acc.group(m.get("Tags"))
+        for b in m.get("BlockDeviceMappings", []):
+            if b.get("Ebs", {}).get("VolumeId"):
+                owner[b["Ebs"]["VolumeId"]] = g
         if m.get("State", {}).get("Name") in ("pending", "running"):
-            running[m.get("InstanceType", "?")] = running.get(m.get("InstanceType", "?"), 0) + 1
+            _count(running, (g, m.get("InstanceType", "?")))
         else:
-            stopped += 1
-    for itype, n in sorted(running.items()):
+            _count(stopped, g)
+    for (g, itype), n in sorted(running.items()):
         price = prices.instance(region, itype)
-        acc.add(where, f"{n} × {itype} running", None if price is None else n * price * HOURS)
-    if stopped:
-        acc.add(where, f"{stopped} machine(s) stopped (only their volumes cost)", 0.0)
+        acc.add(where, f"{n} × {itype} running", None if price is None else n * price * HOURS, g)
+    for g, n in sorted(stopped.items()):
+        acc.add(where, f"{n} machine(s) stopped (only their volumes cost)", 0.0, g)
 
-    vols = _call(rep, where, "list volumes", ec2.describe_volumes, Filters=_filters(cfg.tags))
-    if vols is None:
+    volumes = _pages(rep, where, "list volumes", ec2.describe_volumes, "Volumes", Filters=_filters(sc.tags))
+    if volumes is None:
         return
-    seen = {v["VolumeId"] for v in vols.get("Volumes", [])}
-    volumes = list(vols.get("Volumes", []))
-    if attached - seen:
-        more = _call(rep, where, "list the machines' volumes", ec2.describe_volumes, VolumeIds=sorted(attached - seen))
-        volumes += (more or {}).get("Volumes", [])
-    by_type: dict[str, int] = {}
+    missing = set(owner) - {v["VolumeId"] for v in volumes}
+    if missing:
+        more = _call(rep, where, "list the machines' volumes", ec2.describe_volumes, VolumeIds=sorted(missing))
+        volumes = volumes + (more or {}).get("Volumes", [])
+    by_type: dict[tuple[str, str], int] = {}
     for v in volumes:
-        by_type[v.get("VolumeType", "?")] = by_type.get(v.get("VolumeType", "?"), 0) + int(v.get("Size", 0))
-    for vtype, gb in sorted(by_type.items()):
+        g = acc.group(v.get("Tags"))
+        if g.startswith("(no ") and v["VolumeId"] in owner:      # an untagged root volume: its machine's group
+            g = owner[v["VolumeId"]]
+        _count(by_type, (g, v.get("VolumeType", "?")), int(v.get("Size", 0)))
+    for (g, vtype), gb in sorted(by_type.items()):
         price = prices.volume(region, vtype)
-        acc.add(where, f"{gb} GiB {vtype} volumes", None if price is None else gb * price)
+        acc.add(where, f"{gb} GiB {vtype} volumes", None if price is None else gb * price, g)
 
-    addrs = _call(rep, where, "list public IP addresses", ec2.describe_addresses, Filters=_filters(cfg.tags))
+    addrs = _call(rep, where, "list public IP addresses", ec2.describe_addresses, Filters=_filters(sc.tags))
     if addrs is None:
         return
-    eips = {a.get("PublicIp") for a in addrs.get("Addresses", [])}
-    idle = sum(1 for a in addrs.get("Addresses", []) if not a.get("AssociationId"))
-    extra = {m.get("PublicIpAddress") for m in machines if m.get("PublicIpAddress")} - eips
-    public = len(eips) + len(extra)
+    public: dict[str, int] = {}
+    idle: dict[str, int] = {}
+    eips = set()
+    addresses = addrs.get("Addresses", [])
+    # A public database's address shows up here too, on an interface RDS manages; the database counts it.
+    enis = sorted({a["NetworkInterfaceId"] for a in addresses if a.get("NetworkInterfaceId") and not a.get("InstanceId")})
+    if enis:
+        out = _call(rep, where, "read the addresses' network interfaces", ec2.describe_network_interfaces,
+                    NetworkInterfaceIds=enis)
+        rds_enis = {n["NetworkInterfaceId"] for n in (out or {}).get("NetworkInterfaces", [])
+                    if n.get("RequesterManaged") and str(n.get("Description", "")).startswith("RDSNetworkInterface")}
+        addresses = [a for a in addresses if a.get("NetworkInterfaceId") not in rds_enis]
+    for a in addresses:
+        eips.add(a.get("PublicIp"))
+        g = acc.group(a.get("Tags"))
+        _count(public, g)
+        if not a.get("AssociationId"):
+            _count(idle, g)
+    for m in machines:
+        if m.get("PublicIpAddress") and m["PublicIpAddress"] not in eips:
+            _count(public, acc.group(m.get("Tags")))
 
-    rds = _call(rep, where, "list databases", clients("rds", region).describe_db_instances)
-    if rds is None:
+    dbs = _pages(rep, where, "list databases", clients("rds", region).describe_db_instances, "DBInstances",
+                 token="Marker")
+    if dbs is None:
         return
-    for d in rds.get("DBInstances", []):
-        if not _tags_match(d.get("TagList"), cfg.tags):
+    for d in dbs:
+        if not _tags_match(d.get("TagList"), sc.tags):
             continue
+        g = acc.group(d.get("TagList"))
         name, dclass, multi = d.get("DBInstanceIdentifier", "?"), d.get("DBInstanceClass", "?"), bool(d.get("MultiAZ"))
         if d.get("DBInstanceStatus") == "stopped":
-            acc.add(where, f"database {name} stopped (storage only)", 0.0)
+            acc.add(where, f"database {name} stopped (storage only)", 0.0, g)
         else:
             price = prices.database(region, dclass, str(d.get("Engine", "")).lower(), multi)
             acc.add(where, f"database {name}: {dclass} {d.get('Engine')}{' Multi-AZ' if multi else ''}",
-                    None if price is None else price * HOURS)
+                    None if price is None else price * HOURS, g)
         sprice = prices.database_storage(region, d.get("StorageType", ""))
         gb = int(d.get("AllocatedStorage", 0))
         acc.add(where, f"database {name}: {gb} GiB {d.get('StorageType')} storage",
-                None if sprice is None else gb * sprice * (2 if multi else 1))
+                None if sprice is None else gb * sprice * (2 if multi else 1), g)
         if d.get("PubliclyAccessible"):
-            public += 1
+            _count(public, g)
 
-    if public:
-        acc.add(where, f"{public} public IPv4 address(es)" + (f", {idle} not attached to anything" if idle else ""),
-                public * PUBLIC_IPV4_PER_HOUR * HOURS)
+    for g, n in sorted(public.items()):
+        acc.add(where, f"{n} public IPv4 address(es)" + (f", {idle[g]} not attached to anything" if idle.get(g) else ""),
+                n * PUBLIC_IPV4_PER_HOUR * HOURS, g)
 
-    nat = _call(rep, where, "list NAT gateways", ec2.describe_nat_gateways,
-                Filters=_filters(cfg.tags) + [{"Name": "state", "Values": ["pending", "available"]}])
-    if nat is None:
+    nats = _pages(rep, where, "list NAT gateways", ec2.describe_nat_gateways, "NatGateways",
+                  Filters=_filters(sc.tags) + [{"Name": "state", "Values": ["pending", "available"]}])
+    if nats is None:
         return
-    n = len(nat.get("NatGateways", []))
-    if n:
+    per: dict[str, int] = {}
+    for n in nats:
+        _count(per, acc.group(n.get("Tags")))
+    for g, n in sorted(per.items()):
         price = prices.nat(region)
-        acc.add(where, f"{n} NAT gateway(s)", None if price is None else n * price * HOURS)
+        acc.add(where, f"{n} NAT gateway(s)", None if price is None else n * price * HOURS, g)
 
-    if cfg.lbs or cfg.cost.load_balancers:
+    if sc.load_balancers:
         elb = clients("elbv2", region)
-        lbs = _call(rep, where, "list load balancers", elb.describe_load_balancers)
+        lbs = _pages(rep, where, "list load balancers", elb.describe_load_balancers, "LoadBalancers", token="Marker")
         if lbs is None:
             return
-        arns = [lb["LoadBalancerArn"] for lb in lbs.get("LoadBalancers", [])]
-        tagged: set[str] = set()
+        arns = [lb["LoadBalancerArn"] for lb in lbs]
+        ours: dict[str, str] = {}
         for i in range(0, len(arns), 20):
             t = _call(rep, where, "read load balancer tags", elb.describe_tags, ResourceArns=arns[i:i + 20])
             for d in (t or {}).get("TagDescriptions", []):
-                if _tags_match(d.get("Tags"), cfg.tags):
-                    tagged.add(d["ResourceArn"])
-        for lb in lbs.get("LoadBalancers", []):
-            if lb["LoadBalancerArn"] in tagged:
+                if _tags_match(d.get("Tags"), sc.tags):
+                    ours[d["ResourceArn"]] = acc.group(d.get("Tags"))
+        for lb in lbs:
+            if lb["LoadBalancerArn"] in ours:
                 price = prices.load_balancer(region, lb.get("Type", ""))
                 acc.add(where, f"load balancer {lb.get('LoadBalancerName')} ({lb.get('Type')})",
-                        None if price is None else price * HOURS)
+                        None if price is None else price * HOURS, ours[lb["LoadBalancerArn"]])
 
 
-def _budgets(rep: Report, cfg: Config, clients, account: str) -> None:
+def _budgets(rep: Report, sc: Scope, clients, account: str) -> None:
     where = "budgets"
     out = _call(rep, where, "read the budgets", clients("budgets", "us-east-1").describe_budgets, AccountId=account)
     if out is None:
         return
-    want = cfg.cost.budget
+    want = sc.budget
     found = [b for b in out.get("Budgets", []) if b.get("BudgetType") == "COST"
              and (want == "*" or b.get("BudgetName") == want)]
     if not found:
-        rep.add(Status.FAIL, "cost.budget",
-                f"no cost budget {'in account ' + account if want == '*' else repr(want) + ' in account ' + account}",
-                "Create one (AWS Budgets) so spending has a limit, or remove [cost] budget. A budget kept in the "
-                "organization's management account covers this account too, but can't be read from here: check "
-                "it there instead.", where)
+        msg = f"no cost budget {'in account ' + account if want == '*' else repr(want) + ' in account ' + account}"
+        mgmt = ("A budget kept in the organization's management account covers this account too, but can't be "
+                "read from here: check it there instead.")
+        if sc.from_file:
+            rep.add(Status.FAIL, "cost.budget", msg,
+                    "Create one (AWS Budgets) so spending has a limit, or remove [cost] budget. " + mgmt, where)
+        else:
+            rep.add(Status.WARN, "cost.budget", msg, mgmt, where)
         return
     for b in found:
         name = b.get("BudgetName", "?")
@@ -250,51 +334,130 @@ def _budgets(rep: Report, cfg: Config, clients, account: str) -> None:
             rep.add(Status.FAIL, "cost.budget", msg, "The budget is used up: anything new adds to the overrun.", where)
         elif forecast is not None and limit and forecast > limit:
             rep.add(Status.WARN, "cost.budget", msg, "The forecast goes over the limit this period.", where)
-        elif pct >= cfg.cost.warn_percent:
-            rep.add(Status.WARN, "cost.budget", msg, f"At or above {cfg.cost.warn_percent:g} % of the limit.", where)
+        elif pct >= sc.warn_percent:
+            rep.add(Status.WARN, "cost.budget", msg, f"At or above {sc.warn_percent:g} % of the limit.", where)
         else:
             rep.add(Status.PASS, "cost.budget", msg, where=where)
 
 
-def run(cfg: Config, clients) -> Report:
-    rep = Report(agreement=cfg.agreement)
-    regions = sorted(set(cfg.regions) | set(cfg.allowed_regions))
-    if not cfg.tags:
-        rep.add(Status.ERROR, "config", "[target] tags are required: cost counts what carries them")
-        return rep
-    if not regions:
-        rep.add(Status.ERROR, "config", "no region: add [network.sites] or [target] regions")
-        return rep
+def known_regions() -> list[str]:
+    """Every region the installed AWS SDK knows, for when the account may not list its own."""
     try:
-        ident = _call(rep, "identity", "read the caller identity", clients("sts", regions[0]).get_caller_identity)
+        import botocore.session
+        return sorted(botocore.session.get_session().get_available_regions("ec2"))
+    except Exception:  # noqa: BLE001 - pragma: no cover - only without boto3
+        return []
+
+
+def _soft(rep: Report, sub: Report, where: str, what: str) -> bool:
+    """Without a file, a refusal in an extra (a region, the budgets) is a WARN, not could-not-check.
+    True when `sub` had no errors (its results are then kept)."""
+    errors = [r for r in sub.results if r.status is Status.ERROR]
+    if not errors:
+        rep.extend(sub.results)
+        return True
+    rep.extend(r for r in sub.results if r.status is not Status.ERROR)
+    for r in errors:
+        rep.add(Status.WARN, "cost.skipped", f"{what} not read: {r.message}", r.hint, where)
+    return False
+
+
+def _run(sc: Scope, clients, agreement: dict | None = None) -> Report:
+    rep = Report(agreement=agreement or {})
+    try:
+        home = sc.regions[0] if sc.regions else "us-east-1"
+        ident = _call(rep, "identity", "read the caller identity", clients("sts", home).get_caller_identity)
         if ident is None:
             return rep
-        if cfg.account and ident.get("Account") != cfg.account:
-            rep.add(Status.ERROR, "aws.account", f"signed in to account {ident.get('Account')}, expected {cfg.account}",
+        account = ident.get("Account", "")
+        if sc.account and account != sc.account:
+            rep.add(Status.ERROR, "aws.account", f"signed in to account {account}, expected {sc.account}",
                     "Use the profile of the expected account", "identity")
             return rep
+        what = " and ".join(f"{k}={v}" for k, v in sc.tags.items()) or "everything"
+        regions = list(sc.regions)
+        if not regions:
+            probe = Report()
+            out = _call(probe, "identity", "list the account's regions", clients("ec2", home).describe_regions)
+            if out is not None:
+                regions = sorted(r["RegionName"] for r in out.get("Regions", []))
+            else:                       # e.g. an SCP that limits regions denies it in us-east-1 too
+                regions = known_regions()
+                reason = probe.results[0].message if probe.results else "refused"
+                rep.add(Status.WARN, "cost.regions", f"{reason}; trying every region AWS has instead",
+                        "Faster: name the regions with --region.", "identity")
+        rep.add(Status.PASS, "cost.scope",
+                f"account {account} as {ident.get('Arn', '?')}: {what} in {len(regions)} region(s)", where="identity")
         prices = Prices(clients("pricing", "us-east-1"))
-        acc = _Lines()
+        acc = _Lines(sc.by)
         errors_before = rep.count(Status.ERROR)
+        skipped = []
+        reasons: dict[str, list[str]] = {}
         for region in regions:
-            _region(rep, cfg, region, clients, prices, acc)
-        for where, what, usd in acc.lines:
-            rep.add(Status.PASS, "cost.item", f"{what}: USD {usd:.2f}/month", where=where)
-        for where, what in acc.unpriced:
-            rep.add(Status.WARN, "cost.unpriced", f"{what}: no list price found",
+            part, sub = _Lines(sc.by), Report()
+            _region(sub, sc, region, clients, prices, part)
+            errors = [r for r in sub.results if r.status is Status.ERROR]
+            if sc.from_file or sc.regions or not errors:
+                rep.extend(sub.results)
+                acc.merge(part)
+            else:                       # a region this identity may not read (or not enabled): left out
+                skipped.append(region)
+                reasons.setdefault(errors[0].message, []).append(region)
+        for reason, names in reasons.items():
+            rep.add(Status.WARN, "cost.skipped", f"{len(names)} region(s) not read: {reason}", ", ".join(names),
+                    "regions")
+        for where, line, usd in acc.lines:
+            rep.add(Status.PASS, "cost.item", f"{line}: USD {usd:.2f}/month", where=where)
+        for where, line in acc.unpriced:
+            rep.add(Status.WARN, "cost.unpriced", f"{line}: no list price found",
                     "Not counted: the total below is a lower bound.", where)
+        for g, usd in sorted(acc.groups.items(), key=lambda x: -x[1]):
+            rep.add(Status.PASS, "cost.group", f"{g}: USD {usd:.2f}/month", where="total")
         if rep.count(Status.ERROR) == errors_before:
             total = f"USD {acc.total:.2f}/month while running ({PRICES_NOTE})"
-            cap = cfg.max_monthly_usd
-            if cap is not None and acc.total > cap:
-                rep.add(Status.FAIL, "cost.total", f"{total}: above the cap of USD {cap:g}",
-                        "Stop or remove what isn't needed, or raise [target] max_monthly_usd with the user. "
-                        + NOT_INCLUDED, "agreement")
+            if skipped:
+                total += f"; incomplete: {len(skipped)} region(s) not read ({', '.join(skipped)})"
+            where = "agreement" if sc.from_file else "total"
+            if sc.cap is not None and acc.total > sc.cap:
+                fix = ("raise [target] max_monthly_usd with the user" if sc.from_file else "raise --max-monthly-usd")
+                rep.add(Status.FAIL, "cost.total", f"{total}: above the cap of USD {sc.cap:g}",
+                        f"Stop or remove what isn't needed, or {fix}. " + NOT_INCLUDED, where)
             else:
-                rep.add(Status.PASS, "cost.total", total + (f", cap USD {cap:g}" if cap is not None else ""),
-                        NOT_INCLUDED, "agreement")
-        if cfg.cost.budget:
-            _budgets(rep, cfg, clients, ident.get("Account", ""))
+                rep.add(Status.PASS, "cost.total", total + (f", cap USD {sc.cap:g}" if sc.cap is not None else ""),
+                        NOT_INCLUDED, where)
+        if sc.budget:
+            if sc.from_file:
+                _budgets(rep, sc, clients, account)
+            else:
+                sub = Report()
+                _budgets(sub, sc, clients, account)
+                _soft(rep, sub, "budgets", "budgets")
     except Stop:
         pass
     return rep
+
+
+def run(cfg: Config, clients, by: str = "") -> Report:
+    """`cost -c expect.toml`: what carries the agreement's tags in its regions."""
+    regions = sorted(set(cfg.regions) | set(cfg.allowed_regions))
+    if not cfg.tags:
+        rep = Report(agreement=cfg.agreement)
+        rep.add(Status.ERROR, "config", "[target] tags are required: cost counts what carries them",
+                "Or leave out -c to count the whole signed-in account: cloudexpect cost [--tag K=V]")
+        return rep
+    if not regions:
+        rep = Report(agreement=cfg.agreement)
+        rep.add(Status.ERROR, "config", "no region: add [network.sites] or [target] regions")
+        return rep
+    sc = Scope(tags=dict(cfg.tags), regions=regions, account=cfg.account, cap=cfg.max_monthly_usd,
+               budget=cfg.cost.budget, warn_percent=cfg.cost.warn_percent,
+               load_balancers=bool(cfg.lbs) or cfg.cost.load_balancers, by=by, from_file=True)
+    return _run(sc, clients, cfg.agreement)
+
+
+def run_account(clients, tags: dict[str, str] | None = None, regions: list[str] | None = None, by: str = "",
+                cap: float | None = None, load_balancers: bool = False) -> Report:
+    """`cost` without a file: the signed-in account (all enabled regions unless given), all its cost budgets."""
+    sc = Scope(tags=dict(tags or {}), regions=list(regions or []), cap=cap, budget="*",
+               load_balancers=load_balancers, by=by, from_file=False)
+    return _run(sc, clients)

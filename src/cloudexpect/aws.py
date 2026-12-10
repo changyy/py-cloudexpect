@@ -13,6 +13,62 @@ SIGN_IN_ERRORS = {"NoCredentialsError", "TokenRetrievalError", "UnauthorizedSSOT
 DENIED_CODES = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "UnauthorizedAccess"}
 
 
+def profile_files() -> tuple[str, str]:
+    """Where the AWS SDKs read profiles from (config, credentials), as given or the defaults."""
+    import os
+    return (os.environ.get("AWS_CONFIG_FILE") or "~/.aws/config",
+            os.environ.get("AWS_SHARED_CREDENTIALS_FILE") or "~/.aws/credentials")
+
+
+def profile_names() -> list[str]:
+    """The profiles configured on this machine, read from the files themselves (no boto3 needed)."""
+    import configparser
+    import os
+    names: set[str] = set()
+    config, creds = profile_files()
+    for path, is_config in ((config, True), (creds, False)):
+        cp = configparser.RawConfigParser()
+        try:
+            cp.read(os.path.expanduser(path))
+        except (configparser.Error, OSError, UnicodeDecodeError):
+            continue
+        for section in cp.sections():
+            if is_config and section.startswith("profile "):
+                names.add(section[len("profile "):].strip())
+            elif is_config and section != "default":
+                continue                          # [sso-session ...], [services ...]: not profiles
+            else:
+                names.add(section.strip())
+    return sorted(n for n in names if n)
+
+
+def profiles_help() -> str:
+    """The help's AWS section: the profiles there are, how to use, check and make one. All of it, no links."""
+    import os
+    config, creds = profile_files()
+    names = profile_names()
+    return "\n".join([
+        f"AWS profiles (for --profile), from {config} and {creds}:",
+        f"  {', '.join(names) if names else '(none yet: make one, below)'}",
+        f"  AWS_PROFILE: {os.environ.get('AWS_PROFILE') or '(not set)'}",
+        "",
+        "  Use one:          cloudexpect COMMAND --profile NAME   (or: export AWS_PROFILE=NAME)",
+        "  Signed out:       aws sso login --profile NAME         (--use-device-code without a browser)",
+        "  Which account:    aws sts get-caller-identity --profile NAME",
+        "",
+        "  Make one (IAM Identity Center / SSO, AWS CLI v2), answers from your AWS admin:",
+        "    aws configure sso",
+        "      SSO session name: my-org",
+        "      SSO start URL: https://my-org.awsapps.com/start",
+        "      SSO region: us-east-1",
+        "      -> sign in in the browser, pick the account and a read-only role (e.g. ReadOnlyAccess)",
+        "      Default client Region: ap-northeast-1",
+        "      Profile name: demo-readonly",
+        "    It's saved in the config file above; a second profile with a build role is only for apply / destroy.",
+        "  In CI: no profile; give the job a role (instance / task role, OIDC) and leave out --profile.",
+    ])
+
+
 class ClientFactory(Protocol):
     def __call__(self, service: str, region: str): ...
 
@@ -22,13 +78,17 @@ def boto3_factory(profile: str | None = None) -> Callable[[str, str], object]:
         import boto3
     except ImportError as e:  # pragma: no cover - depends on the install
         raise SystemExit("cloudexpect: AWS checks need boto3: pip install 'cloudexpect[aws]'") from e
+    from botocore.config import Config as BotoConfig
+
     session = boto3.Session(profile_name=profile) if profile else boto3.Session()
     cache: dict[tuple[str, str], object] = {}
+    # An unreachable endpoint (a region blocked on the network) costs seconds, not minutes.
+    config = BotoConfig(connect_timeout=5, read_timeout=60, retries={"mode": "standard", "max_attempts": 3})
 
     def make(service: str, region: str):
         key = (service, region)
         if key not in cache:
-            cache[key] = session.client(service, region_name=region)
+            cache[key] = session.client(service, region_name=region, config=config)
         return cache[key]
 
     return make

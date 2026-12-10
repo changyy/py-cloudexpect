@@ -11,6 +11,19 @@
   - `[cost] budget = "*"` (or a name): AWS Budgets spent, forecast and the room left; WARN from
     `warn_percent` (80) or a forecast over the limit, FAIL when the limit is reached.
   - Free calls only (Pricing, Budgets); Cost Explorer is never called.
+- `cloudexpect cost` without `-c`: the signed-in account, every enabled region (or `--region`), everything
+  or only `--tag KEY=VALUE`, subtotals with `--by TAG`, every cost budget of the account. Only reports,
+  unless `--max-monthly-usd` is given. Regions the identity may not read are a WARN and the total says
+  it's incomplete. A public database's address is counted once.
+- `uvx --from <a checkout>` rebuilds when a source file changes (uv `cache-keys`), not only on `pyproject.toml`.
+- No `--profile`, no `AWS_PROFILE` and no default credentials: the ERROR lists the profiles configured on
+  the machine and says to pick one.
+- `cloudexpect -h` starts with the version.
+- `cloudexpect` with no command, `-h`, and `-h` of every AWS command end with the AWS profiles configured on
+  the machine, where they're read from, `AWS_PROFILE`, and how to sign in (or make one).
+- README: "Sign in to AWS (profiles)": `aws configure sso` step by step, the config it writes (a read-only and a
+  build profile), CI without a profile. The help shows the same steps.
+- AWS calls give up on an unreachable endpoint after seconds (connect timeout 5 s, 3 attempts), not minutes.
 - `cloudexpect check -c expect.toml`: every read-only check the file has a section for (network, vms, lb,
   http, cost), one report, one exit code (the worst), `--json` / `--junit` as usual.
 - `network`: security groups by name.
@@ -24,6 +37,8 @@
 - `network`: `[[network.isolated]] between = ["a", "b"]` for sites that must never reach each other: FAIL
   on any peering between them (active or pending) or any route in either VPC toward the other's CIDR; a
   default route to the internet or NAT gateway doesn't count. A pair can't be both peered and isolated.
+- A misspelled `--profile` or missing credentials is now an ERROR (exit 2) with a hint, not a Python
+  traceback (exit 1).
 
 ## 1.20261209.1104632
 

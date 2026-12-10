@@ -270,12 +270,33 @@ def cmd_health(args, clients=None) -> Report:
     return health.run(cfg, clients or boto3_factory(args.profile), args.only)
 
 
+def _key_values(items: list[str] | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in items or []:
+        key, eq, value = item.partition("=")
+        if not eq or not key:
+            raise ConfigError(f"--tag {item!r}: expected KEY=VALUE")
+        out[key] = value
+    return out
+
+
 def cmd_cost(args, clients=None) -> Report:
     from .aws import boto3_factory
     from .checks import cost
 
-    cfg = load(args.config)
-    return cost.run(cfg, clients or boto3_factory(args.profile))
+    by = getattr(args, "by", None) or ""
+    if args.config:
+        extra = [f for f, v in (("--tag", getattr(args, "tag", None)), ("--region", getattr(args, "region", None)),
+                                ("--max-monthly-usd", getattr(args, "max_monthly_usd", None)),
+                                ("--load-balancers", getattr(args, "load_balancers", False))) if v]
+        if extra:
+            raise ConfigError(f"{', '.join(extra)}: not with -c; the file's [target] and [cost] say what to count")
+        cfg = load(args.config)
+        return cost.run(cfg, clients or boto3_factory(args.profile), by=by)
+    return cost.run_account(clients or boto3_factory(args.profile), tags=_key_values(getattr(args, "tag", None)),
+                            regions=getattr(args, "region", None) or [], by=by,
+                            cap=getattr(args, "max_monthly_usd", None),
+                            load_balancers=bool(getattr(args, "load_balancers", False)))
 
 
 def check_sections(cfg) -> list[str]:
@@ -468,15 +489,37 @@ def _sign_in_hints(rep: Report, profile: str | None) -> None:
         if r.check != "aws.sign-in":
             continue
         p = r.where.split(" as ", 1)[1] if " as " in r.where else profile    # perms: "permissions.X as PROFILE"
+        if not p and "Unable to locate credentials" in r.message:
+            names = _profiles()
+            where = os.environ.get("AWS_CONFIG_FILE") or "~/.aws/config"
+            if names:
+                r.hint = ("No --profile, no AWS_PROFILE and no default credentials: say which account to use.\n"
+                          f"{len(names)} profile(s) in {where}: {', '.join(names)}\n"
+                          "Run again with --profile NAME (or export AWS_PROFILE=NAME); sign in first if needed: "
+                          "aws sso login --profile NAME")
+            else:
+                r.hint = (f"No AWS profile on this machine ({where} has none) and no credentials in the environment.\n"
+                          "Make one: aws configure sso (IAM Identity Center; it asks for the start URL, account "
+                          "and role, and names the profile), then: aws sso login --profile NAME and run again "
+                          "with --profile NAME.\nPrefer a read-only role for cloudexpect.")
+            continue
         login = f"aws sso login --profile {p}" if p else "aws sso login --profile <profile>"
         r.hint = (f"Run: {login}\n(add --use-device-code where no browser opens), then run this again. "
                   "If you don't use IAM Identity Center, refresh the credentials of that profile instead.")
 
 
+def _profiles() -> list[str]:
+    """The AWS profiles configured on this machine (names only), for a hint."""
+    from .aws import profile_names
+    return profile_names()
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="cloudexpect", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="cloudexpect", description=f"cloudexpect {__version__}: checks a cloud "
+                                 "against what was agreed (expect.toml): PASS / TODO / FAIL. Read-only unless "
+                                 "you apply.")
     ap.add_argument("--version", action="version", version=f"cloudexpect {__version__}")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd")
 
     lp = sub.add_parser("lint", help="offline lint of IAM / SCP policy documents")
     lp.add_argument("files", nargs="*")
@@ -533,8 +576,14 @@ def main(argv: list[str] | None = None) -> int:
     hp.add_argument("--json", action="store_true")
     hp.set_defaults(fn=cmd_http)
 
-    cp = sub.add_parser("cost", help="read-only: USD/month of what carries the agreement's tags, and budget room")
-    cp.add_argument("-c", "--config", required=True)
+    cp = sub.add_parser("cost", help="read-only: USD/month of what runs (the agreement's, or the whole account), "
+                                      "and budget room")
+    cp.add_argument("-c", "--config", help="count what carries the file's tags; without it: the signed-in account")
+    cp.add_argument("--tag", action="append", metavar="KEY=VALUE", help="without -c: only what carries this tag")
+    cp.add_argument("--region", action="append", help="without -c: only this region (default: every enabled one)")
+    cp.add_argument("--by", metavar="TAG", help="subtotals by this tag's value (e.g. Project)")
+    cp.add_argument("--max-monthly-usd", type=float, help="without -c: FAIL above this USD/month")
+    cp.add_argument("--load-balancers", action="store_true", help="without -c: count load balancers too")
     cp.add_argument("--profile", help="AWS profile (default: the usual AWS environment)")
     cp.add_argument("--json", action="store_true")
     cp.set_defaults(fn=cmd_cost)
@@ -596,7 +645,16 @@ def main(argv: list[str] | None = None) -> int:
     for sp_ in (lp, np, vp, bp, hl, hp, cp, ck, pm, lp2, pp, app, dp):
         sp_.add_argument("--junit", metavar="FILE", help="also write the results as JUnit XML (for CI)")
 
+    from .aws import profiles_help
+    aws_help = profiles_help()
+    for p_ in [ap] + [p_ for p_ in sub.choices.values() if "--profile" in p_._option_string_actions]:
+        p_.formatter_class = argparse.RawDescriptionHelpFormatter
+        p_.epilog = aws_help
+
     args = ap.parse_args(argv)
+    if args.cmd is None:            # no command: the overview, with the profiles there are
+        ap.print_help()
+        return 2
     if getattr(args, "raw", False):
         return args.fn(args)
     if getattr(args, "interval", None):
@@ -610,6 +668,17 @@ def _once(args) -> Report:
     except ConfigError as e:
         rep = Report()
         rep.add(Status.ERROR, "config", str(e))
+    except Exception as e:      # noqa: BLE001 - only sign-in problems are turned into a report
+        from .aws import classify, short
+        if classify(e) != "sign-in":
+            raise
+        rep = Report()
+        if type(e).__name__ == "ProfileNotFound":
+            rep.add(Status.ERROR, "aws.profile", f"no such AWS profile: {short(e)}",
+                    "List the profiles with: aws configure list-profiles. Or leave out --profile to use the "
+                    "environment's credentials (AWS_PROFILE, AWS_ACCESS_KEY_ID, an instance role).")
+        else:
+            rep.add(Status.ERROR, "aws.sign-in", f"not signed in: {short(e)}")
     if not rep.checked_at:
         rep.checked_at = _now()
     return rep
