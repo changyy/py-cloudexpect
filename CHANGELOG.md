@@ -1,5 +1,16 @@
 # Changelog
 
+## UNRELEASED
+
+- `cloudexpect cost --actual` (with or without `-c`): what was really spent this month so far, by service
+  (and `--by TAG`), and the forecast for the month, from Cost Explorer; a forecast above the cap is a WARN.
+  Cost Explorer charges USD 0.01 per request, so it's called only with `--actual`, and the report counts the
+  requests. Only the signed-in account; a tag not activated for billing is a WARN saying so.
+- `cost` without `-c`: regions that aren't enabled in the account are named once, not as a WARN, and no longer
+  make the total incomplete.
+- `--profile` may also come before the command: `cloudexpect --profile NAME cost` (handy when only the
+  command changes from run to run). Two different profiles, or a profile for a command that doesn't use AWS, are refused.
+
 ## 1.20261211.1215526
 
 - `cloudexpect snapshot -c expect.toml --out state.toml`: what is in the cloud (network, machines, public

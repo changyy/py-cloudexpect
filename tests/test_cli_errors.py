@@ -103,3 +103,22 @@ def test_no_profiles_says_how_to_make_one(monkeypatch, tmp_path):
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
     text = aws.profiles_help()
     assert "(none yet: make one, below)" in text and "aws configure sso" in text and "http" not in text.split("URL:")[0]
+
+
+@pytest.mark.parametrize("argv", [["--profile", "lab-read", "cost"], ["cost", "--profile", "lab-read"],
+                                  ["--profile", "lab-read", "cost", "--profile", "lab-read"]])
+def test_profile_before_or_after_the_command(monkeypatch, argv):
+    seen = {}
+    monkeypatch.setattr(cli, "cmd_cost", lambda args: seen.update(profile=args.profile) or cli.Report())
+    monkeypatch.setattr(cli, "_emit", lambda args, rep: 0)
+    assert cli.main(argv) == 0 and seen == {"profile": "lab-read"}
+
+
+@pytest.mark.parametrize("argv, match", [
+    (["--profile", "a", "cost", "--profile", "b"], "two different profiles"),
+    (["--profile", "a", "schema"], "doesn't use an AWS profile"),
+])
+def test_profile_before_the_command_refused(argv, match, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(argv)
+    assert e.value.code == 2 and match in capsys.readouterr().err

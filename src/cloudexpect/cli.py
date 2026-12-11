@@ -17,7 +17,7 @@
       `vms = ...` or --target (the gate of a rolling update).
   cloudexpect cost -c expect.toml [--profile NAME] [--json]
       Read-only: USD/month of what carries the agreement's tags (list prices) against max_monthly_usd, and
-      the room left in AWS Budgets ([cost] budget). Free calls only; never Cost Explorer.
+      the room left in AWS Budgets ([cost] budget). Free calls only; Cost Explorer only with --actual.
   cloudexpect check -c expect.toml [--profile NAME] [--json] [--junit FILE]
       Read-only: every check the file has a section for (network, vms, lb, http, cost), one exit code.
   cloudexpect perms -c expect.toml --as NAME=PROFILE [--as ...] [--json]
@@ -285,6 +285,7 @@ def cmd_cost(args, clients=None) -> Report:
     from .checks import cost
 
     by = getattr(args, "by", None) or ""
+    actual = bool(getattr(args, "actual", False))
     if args.config:
         extra = [f for f, v in (("--tag", getattr(args, "tag", None)), ("--region", getattr(args, "region", None)),
                                 ("--max-monthly-usd", getattr(args, "max_monthly_usd", None)),
@@ -292,11 +293,11 @@ def cmd_cost(args, clients=None) -> Report:
         if extra:
             raise ConfigError(f"{', '.join(extra)}: not with -c; the file's [target] and [cost] say what to count")
         cfg = load(args.config)
-        return cost.run(cfg, clients or boto3_factory(args.profile), by=by)
+        return cost.run(cfg, clients or boto3_factory(args.profile), by=by, actual=actual)
     return cost.run_account(clients or boto3_factory(args.profile), tags=_key_values(getattr(args, "tag", None)),
                             regions=getattr(args, "region", None) or [], by=by,
                             cap=getattr(args, "max_monthly_usd", None),
-                            load_balancers=bool(getattr(args, "load_balancers", False)))
+                            load_balancers=bool(getattr(args, "load_balancers", False)), actual=actual)
 
 
 def cmd_snapshot(args, clients=None) -> Report:
@@ -568,6 +569,8 @@ def main(argv: list[str] | None = None) -> int:
                                  "against what was agreed (expect.toml): PASS / TODO / FAIL. Read-only unless "
                                  "you apply.")
     ap.add_argument("--version", action="version", version=f"cloudexpect {__version__}")
+    ap.add_argument("--profile", dest="top_profile", metavar="NAME",
+                    help="AWS profile; may also come after the command (cloudexpect cost --profile NAME)")
     sub = ap.add_subparsers(dest="cmd")
 
     lp = sub.add_parser("lint", help="offline lint of IAM / SCP policy documents")
@@ -633,6 +636,8 @@ def main(argv: list[str] | None = None) -> int:
     cp.add_argument("--by", metavar="TAG", help="subtotals by this tag's value (e.g. Project)")
     cp.add_argument("--max-monthly-usd", type=float, help="without -c: FAIL above this USD/month")
     cp.add_argument("--load-balancers", action="store_true", help="without -c: count load balancers too")
+    cp.add_argument("--actual", action="store_true", help="also what was really spent this month and the forecast, "
+                    "from Cost Explorer (USD 0.01 per request; needs ce:GetCostAndUsage, ce:GetCostForecast)")
     cp.add_argument("--profile", help="AWS profile (default: the usual AWS environment)")
     cp.add_argument("--json", action="store_true")
     cp.set_defaults(fn=cmd_cost)
@@ -718,6 +723,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd is None:            # no command: the overview, with the profiles there are
         ap.print_help()
         return 2
+    if args.top_profile:            # `cloudexpect --profile X cost` = `cloudexpect cost --profile X`
+        if "--profile" not in sub.choices[args.cmd]._option_string_actions:
+            ap.error(f"{args.cmd} doesn't use an AWS profile; leave out --profile")
+        if args.profile not in (None, args.top_profile):
+            ap.error(f"two different profiles: --profile {args.top_profile} and --profile {args.profile}")
+        args.profile = args.top_profile
     if getattr(args, "raw", False):
         return args.fn(args)
     if getattr(args, "interval", None):

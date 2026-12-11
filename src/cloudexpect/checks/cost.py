@@ -14,22 +14,30 @@ everything or only what carries the given tags, optionally with subtotals by one
 reports; a cap given on the command line can FAIL. A region the identity may not read (e.g. an SCP that
 limits regions) is a WARN and left out of the total, which then says so.
 
-Cost Explorer is never called here: it charges per request, so it doesn't belong in a scheduled check.
+Actual spend (`actual=True`, `cost --actual`): this month so far and the forecast for the month, by
+service and optionally by one tag, from Cost Explorer. It charges per request (USD 0.01), so it runs only
+when asked, never on its own or on a schedule.
+
+A region that isn't enabled in the account (AWS answers AuthFailure / OptInRequired) holds nothing: it is
+named once and doesn't make the total incomplete.
 """
 from __future__ import annotations
 
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 
 from ..config import Config
 from ..result import Report, Status
-from .network import Stop, _call
+from .network import Stop, _call, report_error
 
 HOURS = 730
 PUBLIC_IPV4_PER_HOUR = 0.005          # every public IPv4 address, attached or not; AWS list price
 PRICES_NOTE = "AWS list prices (on demand) from the Pricing API; public IPv4 at USD 0.005/hour"
 NOT_INCLUDED = "not included: data transfer, requests, load balancer capacity units, snapshots, backups beyond the free amount"
+ACTIVATE = ("Cost Explorer sees a tag only once it is activated as a cost allocation tag (Billing → Cost allocation "
+            "tags, in the management account of an organization), and only from then on.")
 _ENGINES = {"mysql": "MySQL", "postgres": "PostgreSQL", "mariadb": "MariaDB"}
 
 
@@ -116,6 +124,8 @@ class Scope:
     load_balancers: bool = False
     by: str = ""                                           # subtotals by this tag's value
     from_file: bool = True
+    actual: bool = False                                   # also the actual spend (Cost Explorer, paid)
+    today: date | None = None                              # UTC; for tests
 
 
 def _tags_match(tags: list[dict] | None, want: dict[str, str]) -> bool:
@@ -340,6 +350,90 @@ def _budgets(rep: Report, sc: Scope, clients, account: str) -> None:
             rep.add(Status.PASS, "cost.budget", msg, where=where)
 
 
+def _not_enabled(message: str) -> bool:
+    return "(AuthFailure)" in message or "OptInRequired" in message
+
+
+def _ce_filter(sc: Scope, account: str) -> dict:
+    parts = [{"Dimensions": {"Key": "LINKED_ACCOUNT", "Values": [account]}}]       # a management account sees all
+    parts += [{"Tags": {"Key": k, "Values": [v], "MatchOptions": ["EQUALS"]}} for k, v in sorted(sc.tags.items())]
+    return parts[0] if len(parts) == 1 else {"And": parts}
+
+
+def _ce_sum(rep: Report, ce, start: date, end: date, flt: dict, group: dict, calls: list) -> dict[str, float] | None:
+    """USD per group key over [start, end), all pages."""
+    out: dict[str, float] = {}
+    kw = {"TimePeriod": {"Start": start.isoformat(), "End": end.isoformat()}, "Granularity": "MONTHLY",
+          "Metrics": ["UnblendedCost"], "Filter": flt, "GroupBy": [group]}
+    while True:
+        calls.append(1)
+        page = _call(rep, "actual", "read the actual cost", ce.get_cost_and_usage, **kw)
+        if page is None:
+            return None
+        for period in page.get("ResultsByTime", []):
+            for g in period.get("Groups", []):
+                key = (g.get("Keys") or ["?"])[0]
+                out[key] = out.get(key, 0.0) + float(g["Metrics"]["UnblendedCost"]["Amount"] or 0)
+        if not page.get("NextPageToken"):
+            return out
+        kw["NextPageToken"] = page["NextPageToken"]
+
+
+def _actual(rep: Report, sc: Scope, clients, account: str) -> None:
+    """This month so far (UTC days before today) and the forecast for the whole month, from Cost Explorer."""
+    where = "actual"
+    today = sc.today or datetime.now(timezone.utc).date()
+    first = today.replace(day=1)
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    ce = clients("ce", "us-east-1")
+    flt = _ce_filter(sc, account)
+    calls: list = []
+    what = " and ".join(f"{k}={v}" for k, v in sc.tags.items()) or f"account {account}"
+    so_far = 0.0
+    if today > first:
+        by_service = _ce_sum(rep, ce, first, today, flt, {"Type": "DIMENSION", "Key": "SERVICE"}, calls)
+        if by_service is None:
+            return
+        so_far = sum(by_service.values())
+        top = sorted(((k, v) for k, v in by_service.items() if round(v, 2)), key=lambda x: -x[1])
+        rep.add(Status.PASS, "cost.actual", f"{what}, {first:%b} {first.day}–{(today - timedelta(days=1)).day} "
+                f"(UTC): USD {so_far:.2f} spent", "; ".join(f"{k}: {v:.2f}" for k, v in top) or "nothing charged",
+                where)
+        if sc.by:
+            by_tag = _ce_sum(rep, ce, first, today, flt, {"Type": "TAG", "Key": sc.by}, calls)
+            if by_tag is None:
+                return
+            for key, usd in sorted(by_tag.items(), key=lambda x: -x[1]):
+                value = key.split("$", 1)[1] if "$" in key else key
+                rep.add(Status.PASS, "cost.actual.group", f"{sc.by}={value}: USD {usd:.2f}" if value
+                        else f"(no {sc.by}): USD {usd:.2f}", where=where)
+            if so_far and not any(k.split("$", 1)[-1] for k in by_tag):
+                rep.add(Status.WARN, "cost.actual.tags", f"nothing this month carries a {sc.by} tag in billing",
+                        ACTIVATE, where)
+        if sc.tags and not so_far:
+            rep.add(Status.WARN, "cost.actual.tags", f"nothing charged to {what} this month", ACTIVATE, where)
+    else:
+        rep.add(Status.PASS, "cost.actual", f"{what}: no full day yet this month (UTC)", where=where)
+    calls.append(1)
+    try:
+        fc = ce.get_cost_forecast(TimePeriod={"Start": today.isoformat(), "End": nxt.isoformat()},
+                                  Metric="UNBLENDED_COST", Granularity="MONTHLY", Filter=flt)
+    except Exception as e:  # noqa: BLE001 - too little history is normal for a new account or tag
+        if getattr(e, "response", {}).get("Error", {}).get("Code") != "DataUnavailableException":
+            report_error(rep, where, "read the cost forecast", e)
+            return
+        rep.add(Status.WARN, "cost.forecast", "no forecast yet: Cost Explorer needs more history", where=where)
+    else:
+        month = so_far + float(fc.get("Total", {}).get("Amount", 0) or 0)
+        msg = f"forecast for {first:%B %Y}: USD {month:.2f}"
+        if sc.cap is not None and month > sc.cap:
+            rep.add(Status.WARN, "cost.forecast", f"{msg}: above the cap of USD {sc.cap:g}",
+                    "Actual spend, so it includes traffic and anything not tagged as agreed.", where)
+        else:
+            rep.add(Status.PASS, "cost.forecast", msg, where=where)
+    rep.add(Status.PASS, "cost.actual.calls", f"Cost Explorer: {len(calls)} request(s), USD 0.01 each", where=where)
+
+
 def known_regions() -> list[str]:
     """Every region the installed AWS SDK knows, for when the account may not list its own."""
     try:
@@ -391,7 +485,7 @@ def _run(sc: Scope, clients, agreement: dict | None = None) -> Report:
         prices = Prices(clients("pricing", "us-east-1"))
         acc = _Lines(sc.by)
         errors_before = rep.count(Status.ERROR)
-        skipped = []
+        skipped, disabled = [], []
         reasons: dict[str, list[str]] = {}
         for region in regions:
             part, sub = _Lines(sc.by), Report()
@@ -400,9 +494,18 @@ def _run(sc: Scope, clients, agreement: dict | None = None) -> Report:
             if sc.from_file or sc.regions or not errors:
                 rep.extend(sub.results)
                 acc.merge(part)
-            else:                       # a region this identity may not read (or not enabled): left out
+            elif _not_enabled(errors[0].message):     # nothing can be there
+                disabled.append(region)
+            else:                       # a region this identity may not read: left out, and said
                 skipped.append(region)
                 reasons.setdefault(errors[0].message, []).append(region)
+        if disabled and len(disabled) < len(regions):
+            rep.add(Status.PASS, "cost.regions", f"{len(disabled)} region(s) not enabled in this account: nothing "
+                    "there, left out", ", ".join(disabled), "regions")
+        elif disabled:                  # every region refused: not a matter of enabling
+            skipped += disabled
+            for region in disabled:
+                reasons.setdefault("not enabled or not signed in", []).append(region)
         for reason, names in reasons.items():
             rep.add(Status.WARN, "cost.skipped", f"{len(names)} region(s) not read: {reason}", ", ".join(names),
                     "regions")
@@ -425,6 +528,8 @@ def _run(sc: Scope, clients, agreement: dict | None = None) -> Report:
             else:
                 rep.add(Status.PASS, "cost.total", total + (f", cap USD {sc.cap:g}" if sc.cap is not None else ""),
                         NOT_INCLUDED, where)
+        if sc.actual:
+            _actual(rep, sc, clients, account)
         if sc.budget:
             if sc.from_file:
                 _budgets(rep, sc, clients, account)
@@ -437,7 +542,7 @@ def _run(sc: Scope, clients, agreement: dict | None = None) -> Report:
     return rep
 
 
-def run(cfg: Config, clients, by: str = "") -> Report:
+def run(cfg: Config, clients, by: str = "", actual: bool = False) -> Report:
     """`cost -c expect.toml`: what carries the agreement's tags in its regions."""
     regions = sorted(set(cfg.regions) | set(cfg.allowed_regions))
     if not cfg.tags:
@@ -451,13 +556,13 @@ def run(cfg: Config, clients, by: str = "") -> Report:
         return rep
     sc = Scope(tags=dict(cfg.tags), regions=regions, account=cfg.account, cap=cfg.max_monthly_usd,
                budget=cfg.cost.budget, warn_percent=cfg.cost.warn_percent,
-               load_balancers=bool(cfg.lbs) or cfg.cost.load_balancers, by=by, from_file=True)
+               load_balancers=bool(cfg.lbs) or cfg.cost.load_balancers, by=by, from_file=True, actual=actual)
     return _run(sc, clients, cfg.agreement)
 
 
 def run_account(clients, tags: dict[str, str] | None = None, regions: list[str] | None = None, by: str = "",
-                cap: float | None = None, load_balancers: bool = False) -> Report:
+                cap: float | None = None, load_balancers: bool = False, actual: bool = False) -> Report:
     """`cost` without a file: the signed-in account (all enabled regions unless given), all its cost budgets."""
     sc = Scope(tags=dict(tags or {}), regions=list(regions or []), cap=cap, budget="*",
-               load_balancers=load_balancers, by=by, from_file=False)
+               load_balancers=load_balancers, by=by, from_file=False, actual=actual)
     return _run(sc, clients)

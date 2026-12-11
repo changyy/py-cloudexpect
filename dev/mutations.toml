@@ -291,3 +291,45 @@ why  = "snapshot: only databases carrying the tags are in it"
 file = "src/cloudexpect/checks/snapshot.py"
 find = "    dbs = [d for d in dbs if _tags_match(d.get(\"TagList\"), sc.tags)]\n"
 replace = ""
+
+[[mutation]]
+why  = "--profile before the command is used, not dropped"
+file = "src/cloudexpect/cli.py"
+find = "        args.profile = args.top_profile\n"
+replace = ""
+
+[[mutation]]
+why  = "two different --profile values are refused, not one silently picked"
+file = "src/cloudexpect/cli.py"
+find = "        if args.profile not in (None, args.top_profile):"
+replace = "        if False:"
+
+[[mutation]]
+why  = "cost: Cost Explorer (paid) only when asked"
+file = "src/cloudexpect/checks/cost.py"
+find = "        if sc.actual:\n            _actual(rep, sc, clients, account)"
+replace = "        if True:\n            _actual(rep, sc, clients, account)"
+
+[[mutation]]
+why  = "cost --actual: only this account's spend, also from a management account"
+file = "src/cloudexpect/checks/cost.py"
+find = "    parts = [{\"Dimensions\": {\"Key\": \"LINKED_ACCOUNT\", \"Values\": [account]}}]"
+replace = "    parts = []"
+
+[[mutation]]
+why  = "cost --actual: no forecast yet is a WARN, any other failure an ERROR"
+file = "src/cloudexpect/checks/cost.py"
+find = "        if getattr(e, \"response\", {}).get(\"Error\", {}).get(\"Code\") != \"DataUnavailableException\":"
+replace = "        if False:"
+
+[[mutation]]
+why  = "cost: a refused region is not mistaken for one that isn't enabled"
+file = "src/cloudexpect/checks/cost.py"
+find = "            elif _not_enabled(errors[0].message):"
+replace = "            elif True:"
+
+[[mutation]]
+why  = "cost: when every region fails it is not called 'not enabled'"
+file = "src/cloudexpect/checks/cost.py"
+find = "        if disabled and len(disabled) < len(regions):"
+replace = "        if disabled:"

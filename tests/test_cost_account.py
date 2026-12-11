@@ -166,7 +166,7 @@ def test_cli_without_a_file(monkeypatch):
                            max_monthly_usd=50.0, load_balancers=True)
     cli.cmd_cost(args, clients=object())
     assert seen == {"tags": {"Project": "demo", "Env": "lab"}, "regions": ["r-a"], "by": "Project", "cap": 50.0,
-                    "load_balancers": True}
+                    "load_balancers": True, "actual": False}
 
 
 @pytest.mark.parametrize("args, match", [

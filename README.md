@@ -47,7 +47,7 @@ with a build identity and a person's yes.
 | 14 | From outside, per machine | `http`: status, content (the version being rolled out), certificate days left, time; each machine of a `[vms]` group, or `--target` |
 | 15 | Load balancers for zero downtime | `lb`: listeners exactly as agreed, healthy targets in enough AZs, every machine a target, and how many can be taken out for an update |
 | 16 | Service health on a schedule | `health`: 5xx share, p95 and traffic over the last window, from load balancer metrics and access logs; once for Jenkins / cron, or `--interval 30m` |
-| 17 | What it costs while it runs | `cost`: USD/month of everything carrying the agreement's tags (or, without a file, the whole signed-in account, by tag) (machines, volumes, public IPv4, databases, NAT, load balancers) from list prices, against your cap; budget spent, forecast and room left. Free calls only, never Cost Explorer |
+| 17 | What it costs while it runs | `cost`: USD/month of everything carrying the agreement's tags (or, without a file, the whole signed-in account, by tag) (machines, volumes, public IPv4, databases, NAT, load balancers) from list prices, against your cap; budget spent, forecast and room left. Free calls only; `--actual` adds what was really spent this month (Cost Explorer, paid, only when asked) |
 | 18 | One command for agents and cron | `check`: every read-only section the file has (network, vms, lb, http, cost), one report, one exit code |
 | 19 | What is there, in git | `snapshot`: network, machines, addresses, NAT gateways and databases carrying the agreement's tags, as a sorted TOML / JSON file keyed by name; `--diff` names what was added, removed or changed since |
 
@@ -93,7 +93,7 @@ aws configure sso
 #   Profile name [ReadOnlyAccess-111111111111]: demo-readonly
 
 aws sts get-caller-identity --profile demo-readonly     # which account and role this profile is
-cloudexpect cost --profile demo-readonly                # use it
+cloudexpect cost --profile demo-readonly                # use it (or: cloudexpect --profile demo-readonly cost)
 ```
 
 It writes `~/.aws/config` like this; you can also write it by hand, e.g. a second profile for building
@@ -623,8 +623,8 @@ warn_percent = 80              # WARN from this share of a budget
 - Not counted: data transfer, requests, load balancer capacity units, snapshots. They depend on traffic;
   the report says so instead of guessing. A type without a list price is a WARN, and the total is then a
   lower bound.
-- Calls: Pricing (`pricing:GetProducts`) and Budgets (`budgets:ViewBudget`) are free. Cost Explorer charges
-  per request, so `cost` never calls it, and it's safe on a schedule.
+- Calls: Pricing (`pricing:GetProducts`) and Budgets (`budgets:ViewBudget`) are free, so `cost` is safe on a
+  schedule. Cost Explorer charges per request: only `--actual` calls it (below).
 - Budgets are read in the checked account. In an organization the budget often lives in the management
   account instead; then leave out `[cost] budget` and check it there.
 
@@ -637,6 +637,32 @@ cloudexpect cost --profile my-readonly --by Project             # subtotals per 
 cloudexpect cost --profile my-readonly --tag Project=demo --region ap-northeast-1 --region us-west-2
 cloudexpect cost --profile my-readonly --max-monthly-usd 300    # FAIL above it
 ```
+
+A region that isn't enabled in the account holds nothing: it's named once and the total stays complete.
+A region the identity may not read (an SCP, the policy) is a WARN, and the total says it's incomplete.
+
+**What was really spent** (`--actual`, with or without `-c`): this month so far, by service, and the
+forecast for the month, from Cost Explorer. It includes what list prices leave out (traffic, DNS, tax) and
+what isn't tagged. Each request costs USD 0.01 (2–3 per run, the report counts them), so it runs only when
+you ask, never on a schedule. Needs `ce:GetCostAndUsage` and `ce:GetCostForecast`.
+
+```
+$ cloudexpect cost --profile my-readonly --actual --by Project
+== actual
+[PASS] account 111111111111, Mar 1–10 (UTC): USD 15.50 spent
+       Amazon EC2: 10.00; Amazon RDS: 5.50
+[PASS] Project=demo: USD 12.00
+[PASS] (no Project): USD 3.50
+[PASS] forecast for March 2026: USD 65.50
+[PASS] Cost Explorer: 3 request(s), USD 0.01 each
+```
+
+- With `-c` / `--tag`, only what carries the tags. Cost Explorer sees a tag only after it's activated as a
+  cost allocation tag (Billing, in the management account of an organization), and only from then on;
+  nothing tagged is a WARN saying so.
+- Only the signed-in account, even from an organization's management account.
+- A forecast above the cap (`max_monthly_usd` / `--max-monthly-usd`) is a WARN. A new account has no
+  forecast yet: WARN.
 
 ```
 == identity
@@ -808,7 +834,6 @@ guide for adding one.
 | Guard rails for agents: plan refuses CIDRs that overlap existing VPCs; apply only a plan a person approved | ⬜ |
 | Recovery readiness: backups and images recent enough to get back | ⬜ |
 | Databases (read-only), public DNS delegation, certificate issuer | ⬜ |
-| Actual cost by tag (Cost Explorer, on request only) | ⬜ |
 | Partitions `aws-cn`, `aws-us-gov` | ⬜ |
 
 cloudexpect doesn't deploy software. Your deployment flow does, and cloudexpect checks each step against

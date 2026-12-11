@@ -29,8 +29,8 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
    last window). For a schedule, suggest Jenkins or cron (see the README), not a terminal loop.
 
    `cloudexpect cost -c {expect} --profile <read-only profile>`: what it costs per month while it runs, and
-   the budget room. Tell the user before proposing anything that adds cost; never call Cost Explorer on a
-   schedule (it charges per request).
+   the budget room. Tell the user before proposing anything that adds cost. `--actual` adds what was really
+   spent this month (Cost Explorer, USD 0.01 per request): only when the user asks, never on a schedule.
 
    `cloudexpect leftovers -c {expect} --profile <read-only profile>` shows tagged resources the agreement
    doesn't describe.
