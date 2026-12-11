@@ -261,3 +261,33 @@ why  = "cost: options that would override the file are refused with -c"
 file = "src/cloudexpect/cli.py"
 find = "        if extra:\n            raise ConfigError("
 replace = "        if False:\n            raise ConfigError("
+
+[[mutation]]
+why  = "snapshot: nothing is written when something could not be read (a partial file shows false changes)"
+file = "src/cloudexpect/checks/snapshot.py"
+find = "    if rep.count(Status.ERROR):\n        return None, rep\n    snap ="
+replace = "    snap ="
+
+[[mutation]]
+why  = "snapshot: AWS's default security groups are left out unless asked"
+file = "src/cloudexpect/checks/snapshot.py"
+find = "and (sc.include_defaults or g.get(\"GroupName\") != \"default\")"
+replace = ""
+
+[[mutation]]
+why  = "snapshot: two resources with the same Name are keyed by id, not merged"
+file = "src/cloudexpect/checks/snapshot.py"
+find = "            self.ids[rid] = name if name and count[name] == 1 else rid"
+replace = "            self.ids[rid] = name or rid"
+
+[[mutation]]
+why  = "snapshot --diff: a change is FAIL (exit 1)"
+file = "src/cloudexpect/checks/snapshot.py"
+find = "        rep.add(Status.FAIL, f\"snapshot.{kind}\""
+replace = "        rep.add(Status.WARN, f\"snapshot.{kind}\""
+
+[[mutation]]
+why  = "snapshot: only databases carrying the tags are in it"
+file = "src/cloudexpect/checks/snapshot.py"
+find = "    dbs = [d for d in dbs if _tags_match(d.get(\"TagList\"), sc.tags)]\n"
+replace = ""

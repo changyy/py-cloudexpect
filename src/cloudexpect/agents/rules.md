@@ -34,6 +34,9 @@ the cloud against it, and report honestly. Never change the cloud or the agreeme
 
    `cloudexpect leftovers -c {expect} --profile <read-only profile>` shows tagged resources the agreement
    doesn't describe.
+
+   `cloudexpect snapshot -c {expect} --profile <read-only profile> --out <file>` writes what is there; take
+   one before you change anything, and `--diff <file>` after, to show the user exactly what moved.
 4. **Report** each result as it is:
 
    | Exit | Meaning | What you do |

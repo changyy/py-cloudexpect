@@ -49,6 +49,7 @@ with a build identity and a person's yes.
 | 16 | Service health on a schedule | `health`: 5xx share, p95 and traffic over the last window, from load balancer metrics and access logs; once for Jenkins / cron, or `--interval 30m` |
 | 17 | What it costs while it runs | `cost`: USD/month of everything carrying the agreement's tags (or, without a file, the whole signed-in account, by tag) (machines, volumes, public IPv4, databases, NAT, load balancers) from list prices, against your cap; budget spent, forecast and room left. Free calls only, never Cost Explorer |
 | 18 | One command for agents and cron | `check`: every read-only section the file has (network, vms, lb, http, cost), one report, one exit code |
+| 19 | What is there, in git | `snapshot`: network, machines, addresses, NAT gateways and databases carrying the agreement's tags, as a sorted TOML / JSON file keyed by name; `--diff` names what was added, removed or changed since |
 
 ---
 
@@ -665,6 +666,52 @@ cloudexpect cost --profile my-readonly --max-monthly-usd 300    # FAIL above it
 the file has, and exits with the worst result. It never runs anything that changes the cloud, nor `--probe`
 or `health` (they run commands on the machines).
 
+### 8f. What is there, as a file for git (`snapshot`)
+
+```bash
+cloudexpect snapshot -c expect.toml --profile my-readonly --out state/cloud.toml    # write it
+git add state/cloud.toml && git commit -m "cloud as of today"
+cloudexpect snapshot -c expect.toml --profile my-readonly --diff state/cloud.toml   # what changed since (exit 1)
+cloudexpect snapshot -c expect.toml --profile my-readonly --diff state/cloud.toml --out state/cloud.toml  # and update
+cloudexpect snapshot --tag Project=demo --region ap-northeast-1 --out cloud.json     # without a file
+```
+
+```toml
+[regions.ap-northeast-1.security_groups.web]
+egress = ["all to 0.0.0.0/0"]
+group_name = "demo-web"
+id = "sg-0123456789abcdef0"
+ingress = ["tcp 443 from 203.0.113.10/32"]
+vpc = "demo"
+tags = { Env = "lab", Name = "web", Project = "demo" }
+
+[regions.ap-northeast-1.machines.demo-web-1]
+disks = ["/dev/sda1: 20 GiB gp3 encrypted"]
+image = "ami-0123456789abcdef0"
+type = "t4g.small"
+...
+```
+
+```
+== region ap-northeast-1
+[FAIL] changed: machines.demo-web-1.type
+       t4g.small -> t4g.medium
+[FAIL] changed: security_groups.web.ingress
+       + tcp 22 from 0.0.0.0/0
+```
+
+- What's in it: VPCs, subnets, internet gateways, route tables, security groups (one line per rule; a rule
+  from another group reads `@sg:NAME`), peerings, machines (type, image, subnet, IMDSv2, role, disks),
+  public addresses, NAT gateways, databases. Everything carrying the agreement's tags in its regions.
+- Keyed by the `Name` tag (a group without one: its group name; two with the same name: their ids), and
+  references use those keys, so a rebuild of the same design differs only in the `id` lines.
+- Left out: what changes by itself (launch times, a machine's public IP without an Elastic IP), AWS's own
+  `aws:` tags, and AWS's defaults (default VPCs, `default` security groups) unless `--include-defaults`.
+- If anything can't be read, nothing is written or compared (exit 2): a partial snapshot would show false
+  changes.
+- `snapshot` describes what *is*; `expect.toml` says what *should be*. Use `check` for the second, and the
+  snapshot to see what moved between two days, or before and after an agent's change.
+
 ### 9. In CI (Jenkins, GitLab, GitHub)
 
 Every command that reports results takes `--junit FILE`: one test case per result. FAIL is a failure,
@@ -746,6 +793,7 @@ guide for adding one.
   - `http` (status, content, certificate, per machine);
   - `health` (5xx share, p95, traffic, from load balancer metrics and access logs; on a schedule).
 - **Running costs:** `cost` (run-rate from list prices against the cap, AWS Budgets room), free calls only.
+- **State in git:** `snapshot` (what is there, as sorted TOML / JSON keyed by name) and `snapshot --diff`.
 - **For CI and agents:** `check` (everything at once), `--junit`, `--json`, timestamped reports, `schema`,
   `init --agent`, and refusals that name the action and the layer.
 
@@ -756,7 +804,7 @@ guide for adding one.
 | `plan` marks steps that may interrupt traffic, and checks ahead that the policies allow the machines | ⬜ |
 | Separating the AWS adapter from the shared rules (the start for a second provider; see PROVIDERS.md) | ⬜ |
 | An MCP server: schema / check / plan, with apply behind a confirmation | ⬜ |
-| `snapshot`: the cloud's state as a sorted file for git, and `--diff` against an earlier one | ⬜ |
+| `snapshot --draft-expect`: a starting expectation file from what is there (to recover or adopt) | ⬜ |
 | Guard rails for agents: plan refuses CIDRs that overlap existing VPCs; apply only a plan a person approved | ⬜ |
 | Recovery readiness: backups and images recent enough to get back | ⬜ |
 | Databases (read-only), public DNS delegation, certificate issuer | ⬜ |

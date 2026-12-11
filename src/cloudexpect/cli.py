@@ -299,6 +299,55 @@ def cmd_cost(args, clients=None) -> Report:
                             load_balancers=bool(getattr(args, "load_balancers", False)))
 
 
+def cmd_snapshot(args, clients=None) -> Report:
+    from .aws import boto3_factory
+    from .checks import snapshot
+
+    def fmt(path: str | None) -> str:
+        if args.format:
+            return args.format
+        return "json" if path and path.endswith(".json") else "toml"
+
+    if not args.out and not args.diff:
+        raise ConfigError("say where: --out FILE (write the snapshot) and/or --diff FILE (compare with one)")
+    if args.config:
+        if args.tag or args.region:
+            raise ConfigError("--tag, --region: not with -c; the file's [target] says what to read")
+        cfg = load(args.config)
+        if not cfg.tags:
+            raise ConfigError("[target] tags are required: a snapshot holds what carries them")
+        sc = snapshot.Scope(tags=dict(cfg.tags), regions=sorted(set(cfg.regions) | set(cfg.allowed_regions)),
+                            account=cfg.account, include_defaults=args.include_defaults)
+        agreement = cfg.agreement
+    else:
+        if not args.region:
+            raise ConfigError("without -c: name the regions with --region (and usually --tag KEY=VALUE)")
+        sc = snapshot.Scope(tags=_key_values(args.tag), regions=list(args.region),
+                            include_defaults=args.include_defaults)
+        agreement = {}
+    old = None
+    if args.diff:
+        try:
+            old = snapshot.loads(Path(args.diff).read_text(), fmt(args.diff))
+        except FileNotFoundError:
+            raise ConfigError(f"--diff {args.diff}: no such file (take one first: --out {args.diff})") from None
+        except ValueError as e:                     # JSON / TOML errors are ValueErrors
+            raise ConfigError(f"--diff {args.diff}: not a snapshot: {e}") from None
+    snap, rep = snapshot.take(sc, clients or boto3_factory(args.profile))
+    rep.agreement = agreement
+    if snap is None:
+        rep.add(Status.ERROR, "snapshot.incomplete", "nothing written or compared: a partial snapshot would show "
+                "false changes", "Fix the errors above and take it again.")
+        return rep
+    if old is not None:
+        changes = snapshot.diff(old, snap, args.diff)
+        rep.extend(changes.results)
+    if args.out:
+        Path(args.out).write_text(snapshot.dumps(snap, fmt(args.out)))
+        rep.add(Status.PASS, "snapshot.written", f"{args.out}: {snapshot.summary(snap)}")
+    return rep
+
+
 def check_sections(cfg) -> list[str]:
     """The read-only checks an expectation file asks for, in the order `check` runs them."""
     return [name for name, wanted in (("network", bool(cfg.sites)), ("vms", bool(cfg.vms)), ("lb", bool(cfg.lbs)),
@@ -588,6 +637,20 @@ def main(argv: list[str] | None = None) -> int:
     cp.add_argument("--json", action="store_true")
     cp.set_defaults(fn=cmd_cost)
 
+    sn = sub.add_parser("snapshot", help="read-only: what is in the cloud now, as a file for git; or what "
+                                         "changed since one (--diff)")
+    sn.add_argument("-c", "--config", help="read what carries the file's tags in its regions")
+    sn.add_argument("--tag", action="append", metavar="KEY=VALUE", help="without -c: only what carries this tag")
+    sn.add_argument("--region", action="append", help="without -c: the regions to read")
+    sn.add_argument("--out", metavar="FILE", help="write the snapshot (.toml, or .json)")
+    sn.add_argument("--diff", metavar="FILE", help="compare the cloud with this snapshot: exit 1 when it changed")
+    sn.add_argument("--format", choices=["toml", "json"], help="default: from the file name, else toml")
+    sn.add_argument("--include-defaults", action="store_true",
+                    help="also AWS's defaults (default VPCs, default security groups)")
+    sn.add_argument("--profile", help="AWS profile (default: the usual AWS environment)")
+    sn.add_argument("--json", action="store_true")
+    sn.set_defaults(fn=cmd_snapshot)
+
     ck = sub.add_parser("check", help="read-only: every check the file has a section for, one exit code")
     ck.add_argument("-c", "--config", required=True)
     ck.add_argument("--profile", help="AWS profile, read-only (default: the usual AWS environment)")
@@ -642,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:
                          "SKILL.md), a section in AGENTS.md, or both. An existing expect.toml is kept")
     ip.set_defaults(fn=cmd_init, raw=True)
 
-    for sp_ in (lp, np, vp, bp, hl, hp, cp, ck, pm, lp2, pp, app, dp):
+    for sp_ in (lp, np, vp, bp, hl, hp, cp, sn, ck, pm, lp2, pp, app, dp):
         sp_.add_argument("--junit", metavar="FILE", help="also write the results as JUnit XML (for CI)")
 
     from .aws import profiles_help

@@ -2,6 +2,11 @@
 
 ## UNRELEASED
 
+- `cloudexpect snapshot -c expect.toml --out state.toml`: what is in the cloud (network, machines, public
+  addresses, NAT gateways, databases carrying the agreement's tags) as a sorted TOML or JSON file for git,
+  keyed by `Name` tag; volatile values and AWS's defaults left out (`--include-defaults` to keep them).
+  `--diff state.toml` names what was added, removed or changed (exit 1). Nothing is written when anything
+  couldn't be read. Without `-c`: `--tag KEY=VALUE --region R`.
 - `cloudexpect cost -c expect.toml`: what the agreement costs while it runs, read-only.
   - Everything carrying the agreement's tags in its regions: machines (stopped ones cost only their
     volumes), volumes, public IPv4 addresses (attached or not, a public database's too), databases and their
