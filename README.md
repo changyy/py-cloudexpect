@@ -39,7 +39,7 @@ with a build identity and a person's yes.
 | 6 | Nothing hard-coded | Regions, CIDRs, tags, account and permissions all come from your expectation file |
 | 7 | Refuses the wrong account | `[target] account` stops the check if the credentials point elsewhere |
 | 8 | Made for agents | `cloudexpect schema` (JSON Schema of `expect.toml`), `cloudexpect init` (start from an example), refusals that name the missing action and the layer that refused |
-| 9 | Builds simple networks too | `plan` (read-only) → `apply` (only the plan shown, asks y/N) → `destroy` (only what it built, by tag) |
+| 9 | Builds and tears down too | Networks and machines (with Elastic IPs): `plan` (read-only, priced, refuses CIDRs that overlap) → `apply` (only the plan shown, asks y/N) → `destroy` (only what it built, by tag) |
 | 10 | Catches policies that drifted | `perms`: the policy deployed for an identity against your files, and may / may not on the deployed copy |
 | 11 | Finds leftovers | `leftovers`: what carries the agreement's tags but isn't described by it |
 | 12 | The agreement travels with the results | `[agreement]` (summary, who agreed, when, why) heads every report and the `--json` output |
@@ -235,9 +235,9 @@ Any peering between the two VPCs (active or pending) is FAIL, and so is any rout
 other's CIDR, through anything: peering, transit gateway, an appliance. A default route to the internet
 gateway or a NAT gateway doesn't count. A pair can't be both peered and isolated.
 
-### 4. Plan and apply (network only)
+### 4. Plan, apply and destroy (networks and machines)
 
-Supervising comes first; for simple network setups cloudexpect can also build what was agreed:
+Supervising comes first; cloudexpect can also build what was agreed, and take it away again:
 
 ```bash
 cloudexpect plan -c expect.toml --profile my-readonly --out plan.json   # read-only: what would make it match
@@ -248,6 +248,9 @@ cloudexpect destroy -c expect.toml --profile my-build                   # asks y
 - **Builds per site:** VPC, subnets (`/24`s carved from the site CIDR, spread over availability zones),
   internet gateway, a route table with the default route, a security group with exactly the agreed
   ingress (extra rules are revoked).
+- **Machines** (`[vms.NAME]` with `build = true`, see below): `count` machines named `<Project>-<group>-<n>`,
+  round-robin over the site's subnets, with the site's security group, IMDSv2 as agreed and an encrypted gp3
+  root volume; an Elastic IP each with `public = "elastic"`.
 - **Between sites:** VPC peering (created and accepted, active before routes are added), a route to the
   other site in each route table, and a private hosted zone attached to both VPCs. `destroy` removes the
   zone and the peering first.
@@ -260,8 +263,36 @@ cloudexpect destroy -c expect.toml --profile my-build                   # asks y
   `--yes` only after the user agreed to that plan.
 - A run stopped halfway is resumed by planning and applying again; `destroy` removes what was built so far.
 - **Cost:** `plan` shows an estimate from AWS list prices. Most network resources have no hourly charge;
-  a private zone is about USD 0.50/month. Usage-based charges (data transfer, DNS queries) are named, not
-  guessed. With `[target] max_monthly_usd`, a plan above the cap is refused, so there is nothing to apply.
+  a private zone is about USD 0.50/month; machines are priced from the Pricing API (type, root volume, a
+  public IPv4 each). Usage-based charges (data transfer, DNS queries) are named, not guessed. With
+  `[target] max_monthly_usd`, a plan above the cap is refused, so there is nothing to apply; so is a machine
+  type without a list price.
+- **CIDRs:** sites of one agreement may not overlap (unless declared in `[[network.isolated]]`), and `plan`
+  refuses a new site whose range overlaps a VPC already in its region, naming it: such networks can never be
+  peered or routed to each other. Once built, an overlap that appears later is a WARN.
+
+**Machines.** Add `build = true` to a `[vms.*]` group; `type` and `image` are then required:
+
+```toml
+[vms.web]
+site    = "a"
+count   = 2
+type    = "t4g.small"
+image   = { ssm = "/aws/service/debian/release/12/latest/arm64" }   # resolved when planning
+build   = true
+public  = "elastic"        # "none" (default) | "auto" (AWS's, changes on stop) | "elastic" (one each)
+profile = "web-role"       # optional: an existing instance profile; cloudexpect never creates IAM
+disk_gb = 20               # optional: root volume size (default: the image's)
+# key   = "my-key"         # optional: an existing key pair (default none: reach them through SSM)
+```
+
+- `plan` launches what is missing, terminates machines beyond `count` (the highest numbers), starts stopped
+  ones, and releases Elastic IPs of machines that are gone. A machine that differs from the agreement (type,
+  image) is a WARN, not replaced: replacing a machine is your decision (destroy it, then apply).
+- A machine carrying the group's tags that cloudexpect didn't launch is a conflict, never touched.
+- After apply, `vms` runs too: status checks take a few minutes, so right after a launch it's TODO.
+- `destroy` terminates the machines first (and waits), releases the addresses, then removes the network.
+- `export terraform` refuses groups with `build = true`; software stays with your deployment flow.
 
 ### 5. Hand it over to Terraform
 
@@ -811,8 +842,9 @@ guide for adding one.
 **Done (AWS):**
 - **Policies:** lint (IAM / SCP documents), may / may not offline, and the deployed policy against the
   files (`perms`).
-- **Network:** check (security groups by name, isolated sites), `plan` with a cost estimate, `apply` / `destroy` (network only, guard rails: pinned
-  account, allowed regions, `ExpiresAt`, monthly cost cap), `leftovers`, and `export terraform`.
+- **Network and machines:** check (security groups by name, isolated sites), `plan` with a cost estimate,
+  `apply` / `destroy` of networks and machines with Elastic IPs (guard rails: pinned account, allowed
+  regions, `ExpiresAt`, monthly cost cap, no overlapping CIDRs), `leftovers`, and `export terraform`.
 - **Deployment gates:**
   - `vms` (image, AZ spread, health) with `--probe` (packages, services, git on each machine);
   - `lb` (listeners, healthy targets, how many can go out for an update);
@@ -831,7 +863,8 @@ guide for adding one.
 | Separating the AWS adapter from the shared rules (the start for a second provider; see PROVIDERS.md) | ⬜ |
 | An MCP server: schema / check / plan, with apply behind a confirmation | ⬜ |
 | `snapshot --draft-expect`: a starting expectation file from what is there (to recover or adopt) | ⬜ |
-| Guard rails for agents: plan refuses CIDRs that overlap existing VPCs; apply only a plan a person approved | ⬜ |
+| Build databases (destroy deletes the data only with `--delete-data`), NAT gateways, load balancers | ⬜ |
+| Guard rails for agents: apply only a plan a person approved (signed), a Claude Code hook | ⬜ |
 | Recovery readiness: backups and images recent enough to get back | ⬜ |
 | Databases (read-only), public DNS delegation, certificate issuer | ⬜ |
 | Partitions `aws-cn`, `aws-us-gov` | ⬜ |

@@ -33,7 +33,7 @@
     # ingress rules may name another security group and pin a rule to one group (check only):
     #   { proto = "tcp", port = 3306, from = "@sg:web", sg = "db" }
 
-    [vms.web]                           # machines: checked (`cloudexpect vms`), not built
+    [vms.web]                           # machines: checked (`cloudexpect vms`); built only with build = true
     site     = "a"                      # a site of [network.sites]
     count    = 2                        # running machines expected
     type     = "t4g.small"              # optional instance type
@@ -43,6 +43,11 @@
     min_healthy = 2                     # optional (default: count): running with both status checks ok
     imdsv2   = true                     # default: tokens required
     select   = { Role = "web" }         # optional (default: Role = <name>): tags that pick these machines
+    # build  = true                     # plan / apply / destroy build these machines too (type and image required)
+    # public = "elastic"                # "none" (default) | "auto" (AWS's, changes on stop) | "elastic" (one each)
+    # profile = "web-role"              # an existing instance profile (cloudexpect never creates IAM)
+    # disk_gb = 20                      # root volume (gp3, always encrypted); default: the image's size
+    # key    = "my-key"                 # an existing key pair (default: none; use SSM)
 
     [vms.web.probe]                     # on each machine, read-only, only with `cloudexpect vms --probe`
     packages = { nginx = "1.24*" }      # deb (or rpm) version; * matches anything
@@ -190,6 +195,11 @@ class VmGroup:
     imdsv2: bool = True
     select: dict[str, str] = field(default_factory=dict)
     probe: Probe | None = None
+    build: bool = False         # plan / apply / destroy build these machines
+    public: str = "none"        # none | auto | elastic
+    profile: str = ""           # existing instance profile name
+    disk_gb: int | None = None  # root volume size; default the image's
+    key: str = ""               # existing key pair name
 
 
 @dataclass
@@ -437,8 +447,30 @@ def _vm_group(name: str, v: dict, cfg: Config) -> VmGroup:
         raise ConfigError(f"{where}.min_healthy ({min_healthy}) is more than count ({count})")
     select = {str(k): str(x) for k, x in (v.get("select") or {"Role": name}).items()}
     probe = _probe(f"{where}.probe", v["probe"]) if v.get("probe") is not None else None
+    build = v.get("build", False)
+    public = v.get("public", "none")
+    disk = v.get("disk_gb")
+    if not isinstance(build, bool):
+        raise ConfigError(f"{where}.build must be true or false, got {build!r}")
+    if public not in ("none", "auto", "elastic"):
+        raise ConfigError(f"{where}.public must be \"none\", \"auto\" or \"elastic\", got {public!r}")
+    if disk is not None and (not isinstance(disk, int) or isinstance(disk, bool) or disk < 1):
+        raise ConfigError(f"{where}.disk_gb must be a whole number >= 1, got {disk!r}")
+    if build:
+        site = cfg.sites[v["site"]]
+        missing = [k for k in ("type", "image") if not v.get(k)]
+        if missing:
+            raise ConfigError(f"{where}: build = true needs {' and '.join(missing)} (what to launch)")
+        if not site.subnets:
+            raise ConfigError(f"{where}: build = true needs subnets in site {site.name} (network.sites.{site.name}.subnets)")
+        if public != "none" and not site.internet_gateway:
+            raise ConfigError(f"{where}: public = {public!r} needs an internet gateway in site {site.name}")
+    elif any(k in v for k in ("public", "profile", "disk_gb", "key")):
+        given = ", ".join(k for k in ("public", "profile", "disk_gb", "key") if k in v)
+        raise ConfigError(f"{where}: {given} only apply to machines cloudexpect builds: add build = true")
     return VmGroup(name, v["site"], count, str(v.get("type", "")), image, min_azs, min_healthy,
-                   bool(v.get("imdsv2", True)), select, probe)
+                   bool(v.get("imdsv2", True)), select, probe, build, public, str(v.get("profile", "")), disk,
+                   str(v.get("key", "")))
 
 
 # What a probe may name. They end up in a shell script on the machines, so only plain names and paths;

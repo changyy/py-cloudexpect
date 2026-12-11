@@ -90,8 +90,9 @@ SCHEMA: dict = {
         },
         "vms": {
             "type": "object",
-            "description": ("groups of machines, checked by `cloudexpect vms` (not built by apply); the key is the "
-                            "group name. Found by the agreement's tags + `select`, inside the site's VPC"),
+            "description": ("groups of machines, checked by `cloudexpect vms`, and built by plan / apply / destroy "
+                            "with build = true; the key is the group name. Found by the agreement's tags + `select`, "
+                            "inside the site's VPC"),
             "additionalProperties": {
                 "type": "object", "additionalProperties": False, "required": ["site", "count"],
                 "properties": {
@@ -120,6 +121,17 @@ SCHEMA: dict = {
                     "imdsv2": {"type": "boolean", "default": True, "description": "metadata tokens required"},
                     "select": {"type": "object", "additionalProperties": {"type": "string"},
                                "description": "tags picking these machines out (default: Role = <group name>)"},
+                    "build": {"type": "boolean", "default": False,
+                              "description": ("plan / apply / destroy launch and remove these machines (needs type and "
+                                              "image; in the site's subnets, spread over them, with the site's security "
+                                              "group, IMDSv2, an encrypted gp3 root volume)")},
+                    "public": {"enum": ["none", "auto", "elastic"], "default": "none",
+                               "description": ("with build: no public address, AWS's (changes when stopped), or one "
+                                               "Elastic IP per machine. Each public IPv4 costs USD 0.005/hour")},
+                    "profile": {"type": "string", "description": "with build: an existing instance profile (IAM role) name"},
+                    "disk_gb": {"type": "integer", "minimum": 1,
+                                "description": "with build: root volume size in GiB (default: the image's)"},
+                    "key": {"type": "string", "description": "with build: an existing EC2 key pair (default none: use SSM)"},
                     "probe": {
                         "type": "object", "additionalProperties": False,
                         "description": ("on each running machine, read-only through SSM, only with "

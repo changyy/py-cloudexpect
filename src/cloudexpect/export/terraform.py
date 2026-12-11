@@ -56,6 +56,10 @@ def render(cfg: Config) -> str:
     if only:
         raise ConfigError(f"export terraform: {', '.join(only)} use a source security group (@sg:NAME) or a pinned "
                           "group (sg): those are checked by `cloudexpect network`, not exported")
+    built = [f"vms.{g.name}" for g in cfg.vms.values() if g.build]
+    if built:
+        raise ConfigError(f"export terraform: {', '.join(built)} (build = true): machines are built by `cloudexpect "
+                          "apply`, not exported yet. Export without them (build = false), or build with apply")
     project = cfg.tags.get("Project", "cloudexpect")
     default_tags = {**cfg.tags, "ManagedBy": "terraform"}
     if cfg.expires:

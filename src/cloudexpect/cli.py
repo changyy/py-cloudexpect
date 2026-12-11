@@ -198,6 +198,9 @@ def cmd_apply(args, clients=None) -> Report:
             return rep
     after = network.run(cfg, clients)
     after.agreement = cfg.agreement
+    if any(g.build for g in cfg.vms.values()):     # the machines it launched, checked like any others
+        from .checks import vms
+        after.extend(vms.run(cfg, clients).results)
     return after
 
 

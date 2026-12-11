@@ -57,7 +57,7 @@ class Region:
         self.name, self.cloud = name, cloud
         self.vpcs, self.subnets, self.igws, self.rts, self.sgs, self.rules = {}, {}, {}, {}, {}, {}
         self.extra = []       # (arn path, tags) of other tagged resources, e.g. ("volume/vol-1", [...])
-        self.instances, self.images = {}, {}
+        self.instances, self.images, self.addresses = {}, {}, {}
 
     # --- machines (launched by the tests: cloudexpect only reads them)
     def add_image(self, name, created, owner="self"):
@@ -75,6 +75,7 @@ class Region:
         return iid
 
     def describe_instances(self, Filters=None, NextToken=None, InstanceIds=None):
+        self._settle()
         found = [{k: v for k, v in i.items() if not k.startswith("_")} for i in self.instances.values()
                  if _match(i, Filters) and (InstanceIds is None or i["InstanceId"] in InstanceIds)]
         page = 2                         # small pages, so the caller must follow NextToken
@@ -93,7 +94,77 @@ class Region:
 
     def describe_images(self, Owners=None, Filters=None, ImageIds=None):
         return {"Images": [i for i in self.images.values() if _match(i, Filters)
-                           and (not Owners or i["OwnerId"] in Owners)]}
+                           and (not Owners or i["OwnerId"] in Owners) and (ImageIds is None or i["ImageId"] in ImageIds)]}
+
+    # --- machines launched by apply (built and removed by cloudexpect)
+    def run_instances(self, ImageId, InstanceType, MinCount, MaxCount, NetworkInterfaces, BlockDeviceMappings,
+                      MetadataOptions, TagSpecifications, IamInstanceProfile=None, KeyName=None):
+        self._hit("create_instance")
+        if ImageId not in self.images:
+            raise ApiError("InvalidAMIID.NotFound", ImageId)
+        nic = NetworkInterfaces[0]
+        subnet = self.subnets[nic["SubnetId"]]
+        assert all(g in self.sgs for g in nic["Groups"]), "fake: unknown security group"
+        iid = _id("i")
+        self.instances[iid] = {"InstanceId": iid, "VpcId": subnet["VpcId"], "SubnetId": subnet["SubnetId"],
+                               "ImageId": ImageId, "InstanceType": InstanceType,
+                               "Placement": {"AvailabilityZone": subnet["AvailabilityZone"]}, "State": {"Name": "pending"},
+                               "MetadataOptions": {"HttpTokens": MetadataOptions["HttpTokens"]}, "_checks": ("ok", "ok"),
+                               "PrivateIpAddress": f"10.0.9.{len(self.instances) + 4}", "_launch": {
+                                   "nic": nic, "disks": BlockDeviceMappings, "profile": IamInstanceProfile, "key": KeyName,
+                                   "tagged": sorted(t["ResourceType"] for t in TagSpecifications)},
+                               "Tags": _tags(TagSpecifications, "instance")}
+        return {"Instances": [{"InstanceId": iid}]}
+
+    def _settle(self):                   # what was pending a moment ago is running now; shutting-down is gone
+        for i in self.instances.values():
+            if "_launch" not in i:       # machines a test placed keep the state it gave them
+                continue
+            i["State"]["Name"] = {"pending": "running", "shutting-down": "terminated"}.get(i["State"]["Name"], i["State"]["Name"])
+
+    def start_instances(self, InstanceIds):
+        for i in InstanceIds:
+            self.instances[i]["State"]["Name"] = "pending"
+            self.instances[i].setdefault("_launch", {})
+
+    def terminate_instances(self, InstanceIds):
+        for i in InstanceIds:
+            self.instances[i]["State"]["Name"] = "shutting-down"
+            for a in self.addresses.values():
+                if a.get("InstanceId") == i:
+                    a.pop("InstanceId"), a.pop("AssociationId")
+
+    def describe_addresses(self, Filters=None):
+        return {"Addresses": [dict(a) for a in self.addresses.values() if _match(a, Filters)]}
+
+    def allocate_address(self, Domain, TagSpecifications=None):
+        self._hit("create_address")
+        alloc = _id("eipalloc")
+        self.addresses[alloc] = {"AllocationId": alloc, "PublicIp": f"203.0.113.{len(self.addresses) + 10}",
+                                 "Domain": Domain, "Tags": _tags(TagSpecifications, "elastic-ip")}
+        return {"AllocationId": alloc}
+
+    def associate_address(self, AllocationId, InstanceId, AllowReassociation=False):
+        if self.instances[InstanceId]["State"]["Name"] != "running":
+            raise ApiError("IncorrectInstanceState", "not running")
+        self.addresses[AllocationId].update(InstanceId=InstanceId, AssociationId=_id("eipassoc"))
+
+    def disassociate_address(self, AssociationId):
+        for a in self.addresses.values():
+            if a.get("AssociationId") == AssociationId:
+                a.pop("InstanceId"), a.pop("AssociationId")
+                return
+        raise ApiError("InvalidAssociationID.NotFound", f"The association ID '{AssociationId}' does not exist")
+
+    def release_address(self, AllocationId):
+        if self.addresses[AllocationId].get("AssociationId"):
+            raise ApiError("InvalidIPAddress.InUse", "still associated")
+        del self.addresses[AllocationId]
+
+    def _busy(self, key, value):
+        return [i for i in self.instances.values() if i.get(key) == value and i["State"]["Name"] != "terminated"
+                or key == "sg" and value in i.get("_launch", {}).get("nic", {}).get("Groups", [])
+                and i["State"]["Name"] != "terminated"]
 
     # --- describe
     def describe_availability_zones(self, Filters=None):
@@ -256,9 +327,13 @@ class Region:
         del self.igws[InternetGatewayId]
 
     def delete_subnet(self, SubnetId):
+        if self._busy("SubnetId", SubnetId):
+            raise ApiError("DependencyViolation", "machines in the subnet")
         del self.subnets[SubnetId]
 
     def delete_security_group(self, GroupId):
+        if self._busy("sg", GroupId):
+            raise ApiError("DependencyViolation", "machines use the group")
         del self.sgs[GroupId]
         for rid in [k for k, r in self.rules.items() if r["GroupId"] == GroupId]:
             del self.rules[rid]
@@ -427,6 +502,23 @@ class SSM:
         return {"Parameter": {"Name": Name, "Value": self.cloud.parameters[Name]}}
 
 
+class Pricing:
+    """List prices: per instance type (USD/hour) and gp3 (USD per GB-month); anything else has none."""
+    HOURLY = {"t4g.small": 0.0168, "t4g.micro": 0.0084}
+    GB_MONTH = 0.08
+
+    def get_products(self, ServiceCode, Filters, MaxResults, NextToken=None):
+        f = {x["Field"]: x["Value"] for x in Filters}
+        if f.get("instanceType") in self.HOURLY:
+            usage, unit, usd = "BoxUsage:x", "Hrs", self.HOURLY[f["instanceType"]]
+        elif f.get("volumeApiName") == "gp3":
+            usage, unit, usd = "EBS:VolumeUsage.gp3", "GB-Mo", self.GB_MONTH
+        else:
+            return {"PriceList": []}
+        return {"PriceList": [{"product": {"attributes": {"usagetype": usage}}, "terms": {"OnDemand": {"t": {
+            "priceDimensions": {"d": {"unit": unit, "pricePerUnit": {"USD": str(usd)}}}}}}}]}
+
+
 class STS:
     def __init__(self, account):
         self.account = account
@@ -460,10 +552,14 @@ class Cloud:
             return self.cloudwatch
         if service == "route53":
             return self.route53
+        if service == "pricing":
+            return Pricing()
         if service == "resourcegroupstaggingapi":
             return Tagging(self.regions.setdefault(region, Region(region, self)))
         return self.regions.setdefault(region, Region(region, self))
 
     def count(self):
-        return (sum(len(r.vpcs) + len(r.subnets) + len(r.igws) for r in self.regions.values())
+        return (sum(len(r.vpcs) + len(r.subnets) + len(r.igws) + len(r.addresses)
+                    + len([i for i in r.instances.values() if i["State"]["Name"] not in ("terminated", "shutting-down")])
+                    for r in self.regions.values())
                 + len(self.peerings) + len(self.route53.zones))

@@ -2,7 +2,9 @@
 usage-based charges (data transfer, DNS queries) depend on traffic and are named, not guessed.
 
 Only what `apply` builds is priced. VPCs, subnets, internet gateways, route tables, security groups and
-peering connections have no hourly charge. A private hosted zone is billed per month.
+peering connections have no hourly charge. A private hosted zone is billed per month. Machines (`build =
+true`) are priced from the Pricing API (free): type × 730 hours, the gp3 root volume, and a public IPv4
+address each when `public` isn't "none".
 """
 from __future__ import annotations
 
@@ -38,3 +40,40 @@ def estimate(cfg: Config) -> tuple[float, list[str], list[str]]:
     if free:
         lines.append(f"{', '.join(free)}, subnets, gateways, routes, security groups: no hourly charge")
     return total, lines, notes
+
+
+def estimate_machines(cfg: Config, clients, images: dict) -> tuple[float, list[str], list[str]]:
+    """(USD per month, lines, what has no list price) of the machines plan / apply build."""
+    from ..checks.cost import HOURS, PUBLIC_IPV4_PER_HOUR, Prices
+
+    groups = [g for g in cfg.vms.values() if g.build and g.count]
+    if not groups:
+        return 0.0, [], []
+    prices = Prices(clients("pricing", "us-east-1"))
+
+    def price(fn, *a):
+        try:
+            return fn(*a)
+        except Exception:  # noqa: BLE001 - no price is reported as such, never as zero
+            return None
+
+    total, lines, unpriced = 0.0, [], []
+    for g in groups:
+        region = cfg.sites[g.site].region
+        per_hour = price(prices.instance, region, g.type)
+        per_gb = price(prices.volume, region, "gp3")
+        size = g.disk_gb or (images.get(g.name) or {}).get("size") or 8
+        if per_hour is None:
+            unpriced.append(f"{g.type} in {region}")
+        if per_gb is None:
+            unpriced.append(f"gp3 volumes in {region}")
+        if per_hour is None or per_gb is None:
+            continue
+        cost = g.count * (per_hour * HOURS + size * per_gb)
+        line = f"{g.count} × {g.type} + {size} GiB gp3 ({g.name})"
+        if g.public != "none":
+            cost += g.count * PUBLIC_IPV4_PER_HOUR * HOURS
+            line += f" + {g.count} public IPv4"
+        total += cost
+        lines.append(f"{line}: USD {cost:.2f}/month")
+    return total, lines, unpriced

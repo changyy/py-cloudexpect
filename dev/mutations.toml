@@ -333,3 +333,69 @@ why  = "cost: when every region fails it is not called 'not enabled'"
 file = "src/cloudexpect/checks/cost.py"
 find = "        if disabled and len(disabled) < len(regions):"
 replace = "        if disabled:"
+
+[[mutation]]
+why  = "machines: one that carries the group's tags but isn't ours is a conflict, never adopted or terminated"
+file = "src/cloudexpect/build/machines.py"
+find = "        if tags.get(managed[0]) != managed[1]:"
+replace = "        if False:"
+
+[[mutation]]
+why  = "machines: the root volume is always encrypted"
+file = "src/cloudexpect/build/network.py"
+find = "        ebs = {\"Encrypted\": True,"
+replace = "        ebs = {\"Encrypted\": False,"
+
+[[mutation]]
+why  = "machines: IMDSv2 tokens as agreed"
+file = "src/cloudexpect/build/network.py"
+find = "\"HttpTokens\": \"required\" if group.imdsv2 else \"optional\""
+replace = "\"HttpTokens\": \"optional\""
+
+[[mutation]]
+why  = "machines: only Elastic IPs cloudexpect allocated are released"
+file = "src/cloudexpect/build/machines.py"
+find = "    addrs = ec2.describe_addresses(Filters=group_filters(cfg, group) + [\n        {\"Name\": f\"tag:{managed[0]}\", \"Values\": [managed[1]]}]).get(\"Addresses\", [])"
+replace = "    addrs = ec2.describe_addresses(Filters=group_filters(cfg, group)).get(\"Addresses\", [])"
+
+[[mutation]]
+why  = "destroy: only machines cloudexpect launched are terminated"
+file = "src/cloudexpect/build/network.py"
+find = "            found, kw = [], {\"Filters\": tagf + [{\"Name\": \"vpc-id\", \"Values\": [ours[site.name]]},"
+replace = "            found, kw = [], {\"Filters\": tagf[:-1] + [{\"Name\": \"vpc-id\", \"Values\": [ours[site.name]]},"
+
+[[mutation]]
+why  = "plan: with a cap, a machine without a list price is refused, not counted as free"
+file = "src/cloudexpect/build/network.py"
+find = "    if unpriced and cfg.max_monthly_usd is not None:"
+replace = "    if False:"
+
+[[mutation]]
+why  = "plan: a new site overlapping a VPC already in the region is refused"
+file = "src/cloudexpect/build/network.py"
+find = "            if near and not obs[\"vpc\"]:"
+replace = "            if False:"
+
+[[mutation]]
+why  = "plan: sites of one agreement may not overlap (unless isolated)"
+file = "src/cloudexpect/build/network.py"
+find = "            if _overlaps(a.cidr, b.cidr) and frozenset((a.name, b.name)) not in isolated]"
+replace = "            if False]"
+
+[[mutation]]
+why  = "plan: machines without an image to launch are not planned"
+file = "src/cloudexpect/build/network.py"
+find = "                rep.add(Status.FAIL, \"plan.image\","
+replace = "                rep.add(Status.WARN, \"plan.image\","
+
+[[mutation]]
+why  = "export terraform: machines it can't export are refused, not left out"
+file = "src/cloudexpect/export/terraform.py"
+find = "    if built:\n        raise ConfigError"
+replace = "    if False:\n        raise ConfigError"
+
+[[mutation]]
+why  = "releasing an address: an association that isn't there any more is ignored, other refusals are not"
+file = "src/cloudexpect/build/network.py"
+find = "            if error_code(e) != \"InvalidAssociationID.NotFound\":\n                raise"
+replace = "            if False:\n                raise"

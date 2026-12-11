@@ -1,5 +1,20 @@
 # Changelog
 
+## UNRELEASED
+
+- `plan` / `apply` / `destroy` build machines too: a `[vms.*]` group with `build = true` (`type` and `image`
+  required) gets `count` machines named `<Project>-<group>-<n>`, round-robin over the site's subnets, with the
+  site's security group, IMDSv2 as agreed and an encrypted gp3 root volume. Options: `public = "none" | "auto"
+  | "elastic"` (one Elastic IP each), `profile` (an existing instance profile; IAM is never created),
+  `disk_gb`, `key`. Missing machines are launched, extra ones terminated, stopped ones started; a machine that
+  differs is a WARN, not replaced; one that isn't cloudexpect's is a conflict. `destroy` terminates the
+  machines (and waits), releases the addresses, then removes the network. After apply, `vms` checks them.
+- `plan` prices machines from the Pricing API (type, root volume, public IPv4). With a cap, a type without a
+  list price is refused.
+- CIDRs: sites of one agreement may not overlap unless they're `[[network.isolated]]`; `plan` refuses a new site
+  whose range overlaps a VPC already in its region and names that VPC (a WARN once the site is built).
+- `export terraform` refuses `[vms.*]` groups with `build = true` instead of leaving them out.
+
 ## 1.20261211.1224250
 
 - `cloudexpect cost --actual` (with or without `-c`): what was really spent this month so far, by service
