@@ -1,6 +1,6 @@
 # Changelog
 
-## UNRELEASED
+## 1.20261211.1215526
 
 - `cloudexpect snapshot -c expect.toml --out state.toml`: what is in the cloud (network, machines, public
   addresses, NAT gateways, databases carrying the agreement's tags) as a sorted TOML or JSON file for git,
