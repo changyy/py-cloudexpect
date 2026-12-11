@@ -1,6 +1,6 @@
 # Changelog
 
-## UNRELEASED
+## 1.20261212.1005445
 
 - `plan` / `apply` / `destroy` build machines too: a `[vms.*]` group with `build = true` (`type` and `image`
   required) gets `count` machines named `<Project>-<group>-<n>`, round-robin over the site's subnets, with the
