@@ -1,6 +1,6 @@
 # Changelog
 
-## UNRELEASED
+## 1.20261211.1224250
 
 - `cloudexpect cost --actual` (with or without `-c`): what was really spent this month so far, by service
   (and `--by TAG`), and the forecast for the month, from Cost Explorer; a forecast above the cap is a WARN.
